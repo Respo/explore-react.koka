@@ -29,6 +29,7 @@ pub effect hook_scope
   fun visit_component_scope(scope_name : string) : ()
   fun finish_feature_scope() : ()
   fun abort_feature_scope() : ()
+  fun mark_feature_aborted() : ()
   fun pop_hook_scope() : ()
   fun current_hook_scope_name() : string
   fun resolve_feature_key(default_key : string) : string
@@ -137,7 +138,7 @@ struct hook_frame(
   next_effect_index : int,
   feature_group_name : string,
   feature_key_name : string)
-struct feature_visit_frame(root_scope : string, visited_scopes : list<string>)
+struct feature_visit_frame(root_scope : string, visited_scopes : list<string>, aborted : bool)
 
 fun state_codec_read(item : state_codec<a>, entry : state_entry) : maybe<a>
   item.decode.(entry.version, entry.payload)
@@ -256,8 +257,14 @@ fun use_named_state_pair(entry_slot : state_slot, fallback : a, ?state_codec : s
 
 fun with_hook_scope(scope_name : string, action : () -> <hook_scope|e> a) : <hook_scope|e> a
   push_hook_scope(scope_name)
-  with finally { pop_hook_scope() }
-  action()
+  var completed := False
+  with finally {
+    if not(completed) then mark_feature_aborted() else ()
+    pop_hook_scope()
+  }
+  val result = action()
+  completed := True
+  result
 
 fun component_at(scope_name : string, render : () -> <hook_scope|e> a) : <hook_scope|e> a
   with_hook_scope(scope_name, render)
@@ -855,6 +862,7 @@ pub fun run_local_state(tree : list<state_entry>, action : () -> <local_state_re
   var current_feature_key := ""
   var current_feature_scope := ""
   var visited_component_scopes : list<string> := Nil
+  var current_feature_aborted := False
   var next_state_hook_index := 0
   var next_effect_hook_index := 0
   with return(result) (result, next_tree, append_scheduled_effects(pending_effects, removed_effects(tree, next_tree)))
@@ -908,12 +916,13 @@ pub fun run_local_state(tree : list<state_entry>, action : () -> <local_state_re
         next_effect_hook_index,
         current_feature_group,
         current_feature_key), hook_stack)
-      feature_visit_stack := Cons(Feature_visit_frame(current_feature_scope, visited_component_scopes), feature_visit_stack)
+      feature_visit_stack := Cons(Feature_visit_frame(current_feature_scope, visited_component_scopes, current_feature_aborted), feature_visit_stack)
       current_hook_scope := component_local_path(group_name, key_name)
       current_feature_group := group_name
       current_feature_key := key_name
       current_feature_scope := current_hook_scope
       visited_component_scopes := Nil
+      current_feature_aborted := False
       next_state_hook_index := 0
       next_effect_hook_index := 0
     }
@@ -925,20 +934,25 @@ pub fun run_local_state(tree : list<state_entry>, action : () -> <local_state_re
         next_tree := assoc_entry(next_tree, component_scope_entry(current_feature_scope, scope_name))
       }
     }
+    fun mark_feature_aborted() {
+      if current_feature_scope != "" then current_feature_aborted := True else ()
+    }
     fun finish_feature_scope() {
-      if current_feature_scope == "" then ()
+      if current_feature_scope == "" || current_feature_aborted then ()
       else next_tree := sweep_feature_components(next_tree, current_feature_scope, visited_component_scopes)
       match feature_visit_stack
         Nil -> {
           current_feature_scope := ""
           visited_component_scopes := Nil
+          current_feature_aborted := False
         }
         Cons(frame, rest) -> {
           feature_visit_stack := rest
           match frame
-            Feature_visit_frame(root_scope, visited_scopes) -> {
+            Feature_visit_frame(root_scope, visited_scopes, was_aborted) -> {
               current_feature_scope := root_scope
               visited_component_scopes := visited_scopes
+              current_feature_aborted := was_aborted
             }
         }
     }
@@ -947,13 +961,16 @@ pub fun run_local_state(tree : list<state_entry>, action : () -> <local_state_re
         Nil -> {
           current_feature_scope := ""
           visited_component_scopes := Nil
+          current_feature_aborted := False
         }
         Cons(frame, rest) -> {
           feature_visit_stack := rest
           match frame
-            Feature_visit_frame(root_scope, visited_scopes) -> {
+            Feature_visit_frame(root_scope, visited_scopes, was_aborted : bool) -> {
               current_feature_scope := root_scope
               visited_component_scopes := visited_scopes
+              val prev_aborted : bool = current_feature_aborted
+              current_feature_aborted := (if was_aborted then True else prev_aborted)
             }
         }
     }

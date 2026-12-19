@@ -198,20 +198,25 @@ fun inspect_member_drawer(
                 ui_textarea_field("trf-reason-" ++ mid.show, "Audit Reason", transfer_reason, placeholder = "Explain why this role transfer is needed...", on_change = fn(v) set_transfer_reason(v)),
               ],
               footer = [
-                ui_button("Cancel", click = on_click("trf-cancel") { set_transfer_open(False) }),
+                ui_button("Cancel", click = on_click("trf-cancel") { if transfer_open then set_transfer_open(False) else () }),
                 ui_button("Confirm Transfer", variant = "primary", click = on_click("trf-confirm") {
-                  emit_directory(Transfer_member_role(mid, transfer_role, trim(transfer_reason)))
-                  set_transfer_open(False)
-                  on_close()
+                  if transfer_open then {
+                    emit_directory(Transfer_member_role(mid, transfer_role, trim(transfer_reason)))
+                    set_draft_role(transfer_role)
+                    set_transfer_open(False)
+                    on_close()
+                  } else ()
                 }),
               ]),
           ],
           footer = [
-            ui_button("Close", click = on_click("drawer-cancel") { on_close() }),
+            ui_button("Close", click = on_click("drawer-cancel") { if open then on_close() else () }),
             ui_button("Save Changes", variant = "primary", click = on_click("drawer-save") {
-              val next_name = if trim(draft_name) == "" then m.name else trim(draft_name)
-              emit_directory(Update_member(mid, next_name, draft_role, draft_region, draft_quota, draft_enabled))
-              on_close()
+              if open then {
+                val next_name = if trim(draft_name) == "" then m.name else trim(draft_name)
+                emit_directory(Update_member(mid, next_name, draft_role, draft_region, draft_quota, draft_enabled))
+                on_close()
+              } else ()
             }),
           ])
       }

@@ -131,19 +131,26 @@ pub fun dialog_overlay(owner : model) : app_view vnode
       val display = if is_open then current else Dialog_demo(display_kind, snap_title, snap_msg, snap_prompt, snap_error, snap_result, Nil)
       val shell_node = feature_root("overlays", "dialog") {
         val close_overlay = on_click("close-overlay") {
-          update_model(fn(m) apply_dialog_update(m, close_dialog(m.dialog, result_note = "Overlay dismissed.", notice = "Closed the overlay demo.", log_line = "[close] overlay dismissed")))
+          val cur = read_model()
+          if dialog_is_open(cur.dialog) then
+            write_model(apply_dialog_update(cur, close_dialog(cur.dialog, result_note = "Overlay dismissed.", notice = "Closed the overlay demo.", log_line = "[close] overlay dismissed")))
+          else ()
         }
         val primary_action = on_click("primary-action") {
-          write_model(dialog_primary_action(read_model()))
+          val cur = read_model()
+          if dialog_is_open(cur.dialog) then write_model(dialog_primary_action(cur)) else ()
         }
         val submit_action = on_click("submit-action") {
-          write_model(prompt_submit(read_model()))
+          val cur = read_model()
+          if dialog_is_open(cur.dialog) then write_model(prompt_submit(cur)) else ()
         }
         val submit_enter = on_enter("submit-action") {
-          write_model(prompt_submit(read_model()))
+          val cur = read_model()
+          if dialog_is_open(cur.dialog) then write_model(prompt_submit(cur)) else ()
         }
         val prompt_input = on_input("prompt-input") fn(value) {
-          update_model(fn(m) m(dialog = update_dialog_prompt(m.dialog, value)))
+          val cur = read_model()
+          if dialog_is_open(cur.dialog) then write_model(cur(dialog = update_dialog_prompt(cur.dialog, value))) else ()
         }
         if is_open then
           state_effect("focus-dialog", [display.kind.show_kind, display.prompt_error, display.title]) {

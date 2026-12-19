@@ -156,11 +156,13 @@ pub fun wizard_template_page() : app_view vnode
         ], columns = 2),
       ],
       footer = [
-        ui_button("Cancel", click = on_click("gate-cancel") { set_gate_open(False) }),
+        ui_button("Cancel", click = on_click("gate-cancel") { if gate_open then set_gate_open(False) else () }),
         ui_button("Confirm & Launch", variant = "primary", click = on_click("gate-confirm") {
-          emit_directory(Record_deployment(service_name, strategy, replicas, region))
-          set_gate_open(False)
-          set_step(3)
+          if gate_open then {
+            emit_directory(Record_deployment(service_name, strategy, replicas, region))
+            set_gate_open(False)
+            set_step(3)
+          } else ()
         }),
       ])
 

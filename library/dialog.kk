@@ -172,7 +172,7 @@ fun dismiss_backdrop(close_listener : listener) : <div> vnode
   el(
     "div",
     "dialog-backdrop",
-    [class_attr("dialog-backdrop")],
+    [class_attr("dialog-backdrop"), text_attr("aria-hidden", "true")],
     [close_listener],
     "",
     Nil)
@@ -182,7 +182,15 @@ fun overlay_card(current : dialog_demo, spec : dialog_overlay_spec, controls : d
     dialog_header(current, controls.close_listener),
     div(spec.body_children, class = "dialog-panel-body"),
     dialog_actions(spec.footer, controls),
-  ], key = spec.card_key, class = spec.card_class)
+  ],
+  key = spec.card_key,
+  class = spec.card_class,
+  extra_attrs = [
+    text_attr("role", "dialog"),
+    text_attr("aria-modal", "true"),
+    text_attr("aria-label", current.title),
+    text_attr("tabindex", "-1"),
+  ])
 
 pub fun render_dialog_overlay(
   current : dialog_demo,
@@ -191,7 +199,10 @@ pub fun render_dialog_overlay(
   anim_class : string = "anim-open",
   shell_flag : string = "true"
 ) : <div> vnode
+  val base_attrs =
+    if shell_flag == "exiting" then [class_attr(spec.shell_class ++ " " ++ anim_class), text_attr("inert", "")]
+    else [class_attr(spec.shell_class ++ " " ++ anim_class)]
   section([
     dismiss_backdrop(controls.close_listener),
     overlay_card(current, spec, controls),
-  ], key = spec.card_key ++ "-shell", extra_attrs = append_dialog_attrs([class_attr(spec.shell_class ++ " " ++ anim_class)], dialog_shell_attrs(current, controls.close_listener, shell_flag)))
+  ], key = spec.card_key ++ "-shell", extra_attrs = append_dialog_attrs(base_attrs, dialog_shell_attrs(current, controls.close_listener, shell_flag)))

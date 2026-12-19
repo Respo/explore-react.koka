@@ -2057,7 +2057,7 @@ body {
   cursor: pointer;
 }
 
-.ui-page-btn:hover {
+.ui-page-btn:not(.ui-page-active):hover {
   border-color: var(--accent);
   color: var(--accent);
 }
@@ -2336,6 +2336,8 @@ body {
 @media (max-width: 900px) {
   .table-scroll {
     overflow-x: auto;
+    padding-top: 140px;
+    margin-top: -140px;
   }
   .site-docs-layout,
   .lab-body-grid {

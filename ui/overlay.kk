@@ -11,6 +11,12 @@ import explore/react
 // that nested portals always stack strictly ABOVE their parent and LIFO
 // `Escape` dismissal closes the topmost active layer first.
 
+fun exit_inert_attrs(is_exiting : bool) : list<attr>
+  if is_exiting then [text_attr("inert", "")] else Nil
+
+fun dialog_title_id(tag_prefix : string) : <hook_scope> string
+  tag_prefix ++ "-" ++ current_hook_scope_name().replace-all("/", "-")
+
 pub fun ui_modal<e::E>(
   modal_id : string,
   open : bool,
@@ -25,8 +31,9 @@ pub fun ui_modal<e::E>(
     val presence = use_presence(open, duration_ms = 220, on_exited = on_exited)
     if not(presence.mounted) then empty()
     else {
+      val title_id = dialog_title_id("modal-title")
       val (body_nodes, nested_portals) = collect_portals(body)
-      val close_listener = on_click("close") { on_close() }
+      val close_listener = on_click("close") { if open then on_close() else () }
       val close_id = listener/payload(close_listener)
       val is_exiting = presence_is_exiting(presence.phase)
       val shell_flag = if is_exiting then "exiting" else "true"
@@ -34,23 +41,31 @@ pub fun ui_modal<e::E>(
       val backdrop = el(
         "div",
         "modal-backdrop-" ++ modal_id,
-        [class_attr("dialog-backdrop")],
+        [class_attr("dialog-backdrop"), text_attr("aria-hidden", "true")],
         [close_listener],
         "",
         Nil)
       val head = div([
         div([
-          strong(title, class = "ui-modal-title"),
+          strong(title, id = title_id, class = "ui-modal-title"),
           if subtitle == "" then empty() else p(subtitle, class = "ui-modal-subtitle"),
         ], class = "stack"),
-        button("×", key = "modal-x-" ++ modal_id, class = "ui-btn ui-btn-text ui-btn-sm ui-close-x", click = close_listener),
+        button("×", key = "modal-x-" ++ modal_id, class = "ui-btn ui-btn-text ui-btn-sm ui-close-x", extra_attrs = [text_attr("aria-label", "Close")], click = close_listener),
       ], class = "dialog-header")
       val foot_node : vnode = if is-empty(footer) then empty() else div(footer, class = "button-row dialog-actions")
       val card = article([
         head,
         div(body_nodes, class = "dialog-panel-body"),
         foot_node,
-      ], key = "modal-card-" ++ modal_id, class = "dialog-overlay-card ui-modal-card")
+      ],
+      key = "modal-card-" ++ modal_id,
+      class = "dialog-overlay-card ui-modal-card",
+      extra_attrs = [
+        text_attr("role", "dialog"),
+        text_attr("aria-modal", "true"),
+        text_attr("aria-labelledby", title_id),
+        text_attr("tabindex", "-1"),
+      ])
       val shell = section([
         backdrop,
         card,
@@ -61,7 +76,7 @@ pub fun ui_modal<e::E>(
         text_attr("data-k-dialog-shell", shell_flag),
         text_attr("data-k-dialog-surface", "modal"),
         text_attr("data-k-dialog-close", close_id),
-      ])
+      ] ++ exit_inert_attrs(is_exiting))
       // Emit parent modal FIRST, then forward nested portals so they paint ON TOP.
       emit_portal(Portal_entry("modal-" ++ modal_id, Portal_modal, shell))
       foreach(nested_portals, fn(entry) emit_portal(entry))
@@ -84,8 +99,9 @@ pub fun ui_drawer<e::E>(
     val presence = use_presence(open, duration_ms = 260, on_exited = on_exited)
     if not(presence.mounted) then empty()
     else {
+      val title_id = dialog_title_id("drawer-title")
       val (body_nodes, nested_portals) = collect_portals(body)
-      val close_listener = on_click("close") { on_close() }
+      val close_listener = on_click("close") { if open then on_close() else () }
       val close_id = listener/payload(close_listener)
       val is_exiting = presence_is_exiting(presence.phase)
       val shell_flag = if is_exiting then "exiting" else "true"
@@ -93,18 +109,18 @@ pub fun ui_drawer<e::E>(
       val backdrop = el(
         "div",
         "drawer-backdrop-" ++ drawer_id,
-        [class_attr("dialog-backdrop")],
+        [class_attr("dialog-backdrop"), text_attr("aria-hidden", "true")],
         [close_listener],
         "",
         Nil)
       val head = div([
         div([
-          strong(title, class = "ui-modal-title"),
+          strong(title, id = title_id, class = "ui-modal-title"),
           if subtitle == "" then empty() else p(subtitle, class = "ui-modal-subtitle"),
         ], class = "stack"),
         div([
           extra,
-          button("×", key = "drawer-x-" ++ drawer_id, class = "ui-btn ui-btn-text ui-btn-sm ui-close-x", click = close_listener),
+          button("×", key = "drawer-x-" ++ drawer_id, class = "ui-btn ui-btn-text ui-btn-sm ui-close-x", extra_attrs = [text_attr("aria-label", "Close")], click = close_listener),
         ], class = "button-row"),
       ], class = "dialog-header")
       val foot_node : vnode = if is-empty(footer) then empty() else div(footer, class = "button-row dialog-actions ui-drawer-footer")
@@ -112,7 +128,15 @@ pub fun ui_drawer<e::E>(
         head,
         div(body_nodes, class = "dialog-panel-body ui-drawer-body"),
         foot_node,
-      ], key = "drawer-card-" ++ drawer_id, class = "dialog-overlay-card drawer-overlay-card ui-drawer-card")
+      ],
+      key = "drawer-card-" ++ drawer_id,
+      class = "dialog-overlay-card drawer-overlay-card ui-drawer-card",
+      extra_attrs = [
+        text_attr("role", "dialog"),
+        text_attr("aria-modal", "true"),
+        text_attr("aria-labelledby", title_id),
+        text_attr("tabindex", "-1"),
+      ])
       val shell = section([
         backdrop,
         card,
@@ -123,7 +147,7 @@ pub fun ui_drawer<e::E>(
         text_attr("data-k-dialog-shell", shell_flag),
         text_attr("data-k-dialog-surface", "drawer"),
         text_attr("data-k-dialog-close", close_id),
-      ])
+      ] ++ exit_inert_attrs(is_exiting))
       // Emit parent drawer FIRST, then forward nested portals so they paint ON TOP.
       emit_portal(Portal_entry("drawer-" ++ drawer_id, Portal_drawer, shell))
       foreach(nested_portals, fn(entry) emit_portal(entry))
@@ -145,18 +169,21 @@ pub fun ui_popconfirm<e::E>(
     val (is_open, set_open) = use_local("open", False)
     val presence = use_presence(is_open, duration_ms = 170)
     val place_cls = if placement == "top" then " ui-popover-top" else ""
+    val is_exiting = presence_is_exiting(presence.phase)
     val bubble : vnode = if not(presence.mounted) then empty() else
       div([
         strong(title, class = "ui-popover-title"),
         if description == "" then empty() else p(description, class = "ui-popover-desc"),
         div([
-          button("Cancel", key = "pc-cancel-" ++ pop_id, class = "ui-btn ui-btn-default ui-btn-sm", click = on_click("cancel") { set_open(False) }),
+          button("Cancel", key = "pc-cancel-" ++ pop_id, class = "ui-btn ui-btn-default ui-btn-sm", click = on_click("cancel") { if is_open then set_open(False) else () }),
           button(confirm_label, key = "pc-ok-" ++ pop_id, class = "ui-btn ui-btn-danger ui-btn-sm", click = on_click("confirm") {
-            set_open(False)
-            on_confirm()
+            if is_open then {
+              set_open(False)
+              on_confirm()
+            } else ()
           }),
         ], class = "button-row ui-popconfirm-actions"),
-      ], key = "pc-card-" ++ pop_id, class = "ui-popover-card ui-popconfirm-card" ++ place_cls ++ " " ++ presence_class(presence.phase))
+      ], key = "pc-card-" ++ pop_id, class = "ui-popover-card ui-popconfirm-card" ++ place_cls ++ " " ++ presence_class(presence.phase), extra_attrs = exit_inert_attrs(is_exiting))
     div([
       button(trigger_label, key = "pc-trig-" ++ pop_id, class = "ui-btn ui-btn-" ++ trigger_variant ++ " ui-btn-sm", click = on_click("toggle") { set_open(not(is_open)) }),
       bubble,
@@ -174,6 +201,7 @@ pub fun ui_dropdown<e::E>(
   component("ui-dropdown", drop_id) {
     val (is_open, set_open) = use_local("open", False)
     val presence = use_presence(is_open, duration_ms = 170)
+    val is_exiting = presence_is_exiting(presence.phase)
     val menu : vnode = if not(presence.mounted) then empty() else
       div(
         map(items, fn(item) {
@@ -184,12 +212,15 @@ pub fun ui_dropdown<e::E>(
             key = "dd-item-" ++ aid,
             class = cls,
             click = on_click("pick-" ++ aid) {
-              set_open(False)
-              on_select(aid)
+              if is_open then {
+                set_open(False)
+                on_select(aid)
+              } else ()
             })
         }),
         key = "dd-menu-" ++ drop_id,
-        class = "ui-popover-card ui-dropdown-menu " ++ presence_class(presence.phase))
+        class = "ui-popover-card ui-dropdown-menu " ++ presence_class(presence.phase),
+        extra_attrs = exit_inert_attrs(is_exiting))
     div([
       button(trigger_label ++ (if is_open then "  ▴" else "  ▾"), key = "dd-trig-" ++ drop_id, class = "ui-btn ui-btn-default ui-btn-sm", click = on_click("toggle") { set_open(not(is_open)) }),
       menu,
@@ -205,14 +236,15 @@ pub fun ui_popover<e::E>(
   component("ui-popover", pop_id) {
     val (is_open, set_open) = use_local("open", False)
     val presence = use_presence(is_open, duration_ms = 170)
+    val is_exiting = presence_is_exiting(presence.phase)
     val card : vnode = if not(presence.mounted) then empty() else
       div([
         div([
           strong(title, class = "ui-popover-title"),
-          button("×", key = "pop-close-" ++ pop_id, class = "ui-btn ui-btn-text ui-btn-sm ui-close-x", click = on_click("close") { set_open(False) }),
+          button("×", key = "pop-close-" ++ pop_id, class = "ui-btn ui-btn-text ui-btn-sm ui-close-x", extra_attrs = [text_attr("aria-label", "Close")], click = on_click("close") { if is_open then set_open(False) else () }),
         ], class = "ui-popover-head"),
         div(body, class = "stack"),
-      ], key = "pop-card-" ++ pop_id, class = "ui-popover-card " ++ presence_class(presence.phase))
+      ], key = "pop-card-" ++ pop_id, class = "ui-popover-card " ++ presence_class(presence.phase), extra_attrs = exit_inert_attrs(is_exiting))
     div([
       button(trigger_label, key = "pop-trig-" ++ pop_id, class = "ui-btn ui-btn-default ui-btn-sm", click = on_click("toggle") { set_open(not(is_open)) }),
       card,
@@ -229,14 +261,15 @@ fun toast_card_view<e::E>(
   val tid = toast_item/id(item)
   component("toast-item", tid.show) {
     val presence = use_presence(not(item.closing), duration_ms = 220, on_exited = fn() on_remove(tid))
+    val is_exiting = presence_is_exiting(presence.phase)
     if not(presence.mounted) then el("span", "toast-empty-" ++ tid.show, [class_attr("k-empty")], Nil, "", Nil)
     else div([
       div([
         strong(item.title, class = "ui-toast-title"),
         p(item.message, class = "ui-toast-message"),
       ], class = "ui-toast-body"),
-      button("×", key = "toast-x-" ++ tid.show, class = "ui-btn ui-btn-text ui-btn-sm ui-close-x", click = on_click("dismiss") { on_dismiss(tid) }),
-    ], key = "toast-" ++ tid.show, class = "ui-toast-item ui-toast-" ++ item.tone ++ " " ++ presence_class(presence.phase))
+      button("×", key = "toast-x-" ++ tid.show, class = "ui-btn ui-btn-text ui-btn-sm ui-close-x", extra_attrs = [text_attr("aria-label", "Dismiss")], click = on_click("dismiss") { if not(item.closing) then on_dismiss(tid) else () }),
+    ], key = "toast-" ++ tid.show, class = "ui-toast-item ui-toast-" ++ item.tone ++ " " ++ presence_class(presence.phase), extra_attrs = exit_inert_attrs(is_exiting))
   }
 
 pub fun ui_toast_stack<e::E>(

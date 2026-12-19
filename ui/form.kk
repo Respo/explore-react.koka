@@ -8,6 +8,9 @@ import explore/react
 
 pub struct select_option(value : string, label : string)
 
+fun scope_dom_id(tag_prefix : string) : <hook_scope> string
+  tag_prefix ++ "-" ++ current_hook_scope_name().replace-all("/", "-")
+
 pub fun ui_switch<e::E>(
   switch_id : string,
   checked : bool,
@@ -15,15 +18,19 @@ pub fun ui_switch<e::E>(
   on_toggle : () -> react_event<e> ()
 ) : react<e> vnode
   component("ui-switch", switch_id) {
+    val label_id = scope_dom_id("sw-lbl")
     val track_cls = if checked then "ui-switch-track ui-switch-on" else "ui-switch-track"
+    val aria_attrs =
+      if label == "" then [text_attr("role", "switch"), text_attr("aria-checked", if checked then "true" else "false")]
+      else [text_attr("role", "switch"), text_attr("aria-checked", if checked then "true" else "false"), text_attr("aria-labelledby", label_id)]
     div([
       button(
         "",
         key = "sw-btn-" ++ switch_id,
         class = track_cls,
-        extra_attrs = [text_attr("role", "switch"), text_attr("aria-checked", if checked then "true" else "false")],
+        extra_attrs = aria_attrs,
         click = on_click("toggle") { on_toggle() }),
-      if label == "" then empty() else span(label, class = "ui-switch-label"),
+      if label == "" then empty() else span(label, id = label_id, class = "ui-switch-label"),
     ], key = "ui-switch-" ++ switch_id, class = "ui-switch")
   }
 
@@ -34,20 +41,21 @@ pub fun ui_checkbox<e::E>(
   on_toggle : () -> react_event<e> ()
 ) : react<e> vnode
   component("ui-checkbox", check_id) {
+    val label_id = scope_dom_id("cb-lbl")
     val box_cls = if checked then "ui-checkbox-box ui-checkbox-checked" else "ui-checkbox-box"
-    button(
-      if checked then "✓" else "",
-      key = "cb-btn-" ++ check_id,
-      class = box_cls,
-      extra_attrs = [text_attr("role", "checkbox"), text_attr("aria-checked", if checked then "true" else "false")],
-      click = on_click("toggle") { on_toggle() }).wrap_checkbox_label(check_id, label)
+    val aria_attrs =
+      if label == "" then [text_attr("role", "checkbox"), text_attr("aria-checked", if checked then "true" else "false")]
+      else [text_attr("role", "checkbox"), text_attr("aria-checked", if checked then "true" else "false"), text_attr("aria-labelledby", label_id)]
+    div([
+      button(
+        if checked then "✓" else "",
+        key = "cb-btn-" ++ check_id,
+        class = box_cls,
+        extra_attrs = aria_attrs,
+        click = on_click("toggle") { on_toggle() }),
+      span(label, id = label_id, class = "ui-checkbox-label"),
+    ], key = "ui-checkbox-" ++ check_id, class = "ui-checkbox")
   }
-
-fun wrap_checkbox_label(btn : vnode, check_id : string, label : string) : vnode
-  div([
-    btn,
-    span(label, class = "ui-checkbox-label"),
-  ], key = "ui-checkbox-" ++ check_id, class = "ui-checkbox")
 
 pub fun ui_segmented<e::E>(
   seg_id : string,
@@ -102,12 +110,14 @@ pub fun ui_input_field<e::E>(
   on_submit : () -> react_event<e> () = fn() ()
 ) : react<e> vnode
   component("ui-field", field_id) {
+    val dom_id = scope_dom_id("inp")
     val input_cls = if error != "" then "input ui-input-error" else "input"
     div([
-      if label == "" then empty() else span(label, class = "ui-field-label"),
+      if label == "" then empty() else el("label", "", [class_attr("ui-field-label"), text_attr("for", dom_id)], Nil, label, Nil),
       input_text(
         value,
         key = "field-input-" ++ field_id,
+        id = dom_id,
         class = input_cls,
         placeholder = placeholder,
         input = on_input("change") fn(next_val) on_change(next_val),
@@ -128,12 +138,14 @@ pub fun ui_textarea_field<e::E>(
   on_change : (string) -> react_event<e> ()
 ) : react<e> vnode
   component("ui-textarea", field_id) {
+    val dom_id = scope_dom_id("ta")
     val cls = if error != "" then "input ui-textarea ui-input-error" else "input ui-textarea"
     div([
-      if label == "" then empty() else span(label, class = "ui-field-label"),
+      if label == "" then empty() else el("label", "", [class_attr("ui-field-label"), text_attr("for", dom_id)], Nil, label, Nil),
       textarea(
         value,
         key = "ta-input-" ++ field_id,
+        id = dom_id,
         class = cls,
         rows = rows,
         placeholder = placeholder,
@@ -177,6 +189,7 @@ pub fun ui_select<e::E>(
     val current_label = match find(options, fn(opt) select_option/value(opt) == value)
       Just(found) -> select_option/label(found)
       Nothing -> placeholder
+    val is_exiting = presence_is_exiting(presence.phase)
     val menu : vnode = if not(presence.mounted) then empty() else
       div(
         map(options, fn(opt) {
@@ -187,12 +200,15 @@ pub fun ui_select<e::E>(
             key = "sel-opt-" ++ opt_val,
             class = if selected then "ui-select-option ui-select-option-active" else "ui-select-option",
             click = on_click("pick-" ++ opt_val) {
-              set_open(False)
-              on_change(opt_val)
+              if is_open then {
+                set_open(False)
+                on_change(opt_val)
+              } else ()
             })
         }),
         key = "sel-menu-" ++ select_id,
-        class = "ui-select-menu " ++ presence_class(presence.phase))
+        class = "ui-select-menu " ++ presence_class(presence.phase),
+        extra_attrs = if is_exiting then [text_attr("inert", "")] else Nil)
     div([
       button(
         current_label ++ (if is_open then "  ▴" else "  ▾"),

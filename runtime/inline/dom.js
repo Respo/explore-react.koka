@@ -8,8 +8,69 @@ function _root_of(rootId) {
   return root;
 }
 
+const _dialogFocusStack = [];
+
+function _focusable_in(container) {
+  const selector = [
+    "a[href]",
+    "button:not([disabled])",
+    "input:not([disabled])",
+    "textarea:not([disabled])",
+    "select:not([disabled])",
+    '[tabindex]:not([tabindex="-1"])',
+  ].join(",");
+  return Array.from(container.querySelectorAll(selector)).filter((el) => {
+    if (!(el instanceof HTMLElement)) return false;
+    if (el.closest("[inert]")) return false;
+    return el.offsetParent !== null || el === document.activeElement;
+  });
+}
+
+function _sync_dialog_focus(root) {
+  const activeShells = Array.from(
+    root.querySelectorAll('[data-k-dialog-shell="true"]')
+  ).filter((el) => el instanceof HTMLElement);
+  const activeSet = new Set(activeShells);
+
+  let poppedPrevFocus = null;
+  for (let i = _dialogFocusStack.length - 1; i >= 0; i--) {
+    if (!activeSet.has(_dialogFocusStack[i].shell)) {
+      const removed = _dialogFocusStack.splice(i, 1)[0];
+      if (poppedPrevFocus == null) {
+        poppedPrevFocus = removed.prevFocus;
+      }
+    }
+  }
+
+  for (const shell of activeShells) {
+    if (!_dialogFocusStack.some((entry) => entry.shell === shell)) {
+      const prev =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      _dialogFocusStack.push({ shell, prevFocus: prev });
+    }
+  }
+
+  if (_dialogFocusStack.length > 0) {
+    const top = _dialogFocusStack[_dialogFocusStack.length - 1].shell;
+    if (!(document.activeElement instanceof Node) || !top.contains(document.activeElement)) {
+      const focusables = _focusable_in(top);
+      const target =
+        focusables[0] ?? top.querySelector('[role="dialog"], [tabindex="-1"]');
+      if (target instanceof HTMLElement) {
+        target.focus({ preventScroll: true });
+      }
+    }
+  } else if (poppedPrevFocus instanceof HTMLElement && poppedPrevFocus.isConnected) {
+    poppedPrevFocus.focus({ preventScroll: true });
+  }
+}
+
 function _mount_html(rootId, html) {
-  _root_of(rootId).innerHTML = html;
+  const root = _root_of(rootId);
+  root.innerHTML = html;
+  _sync_dialog_focus(root);
 }
 
 function _attach_events(rootId) {
@@ -76,6 +137,35 @@ function _attach_events(rootId) {
   });
 
   window.addEventListener("keydown", (event) => {
+    if (event.key === "Tab") {
+      const dialogShell = _active_dialog_shell(root);
+      if (!(dialogShell instanceof HTMLElement)) {
+        return;
+      }
+      const focusables = _focusable_in(dialogShell);
+      if (focusables.length === 0) {
+        event.preventDefault();
+        const fallback = dialogShell.querySelector('[role="dialog"], [tabindex="-1"]');
+        if (fallback instanceof HTMLElement) {
+          fallback.focus({ preventScroll: true });
+        }
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || !(active instanceof Node) || !dialogShell.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !(active instanceof Node) || !dialogShell.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      }
+      return;
+    }
+
     if (event.key !== "Escape") {
       return;
     }
@@ -170,6 +260,7 @@ function _sync_children(rootId, path, planStr, newHtml) {
       _reindex_kpath(entry.node, `${path}.${j}`);
     }
   }
+  _sync_dialog_focus(_root_of(rootId));
 }
 
 function _patch_html(rootId, path, html) {
@@ -177,6 +268,7 @@ function _patch_html(rootId, path, html) {
 
   if (path === "0") {
     root.innerHTML = html;
+    _sync_dialog_focus(root);
     return;
   }
 
@@ -193,6 +285,7 @@ function _patch_html(rootId, path, html) {
   if (next != null) {
     current.replaceWith(next);
   }
+  _sync_dialog_focus(root);
 }
 
 function _node_at(rootId, path) {
@@ -212,16 +305,20 @@ function _patch_attr(rootId, path, attrName, attrValue) {
     return;
   }
 
-  current.setAttribute(attrName, attrValue);
-
-  if (
-    attrName === "value" &&
-    (current instanceof HTMLInputElement ||
-      current instanceof HTMLTextAreaElement)
-  ) {
+  if (attrName === "value" && current instanceof HTMLTextAreaElement) {
     if (current.value !== attrValue) {
       current.value = attrValue;
     }
+  } else {
+    current.setAttribute(attrName, attrValue);
+    if (attrName === "value" && current instanceof HTMLInputElement) {
+      if (current.value !== attrValue) {
+        current.value = attrValue;
+      }
+    }
+  }
+  if (attrName === "data-k-dialog-shell") {
+    _sync_dialog_focus(_root_of(rootId));
   }
 }
 

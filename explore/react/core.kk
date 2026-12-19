@@ -203,8 +203,8 @@ pub fun textarea(
   extra_attrs : list<attr> = Nil,
   extra_events : list<listener> = Nil
 ) : vnode
-  val attrs = prepend_text_attr("rows", rows.show, prepend_text_attr("placeholder", placeholder, element_attrs(class, id, data_effect, extra_attrs)))
-  el("textarea", key, attrs, element_events(no_click(), input, enter, extra_events), value, Nil)
+  val attrs = prepend_text_attr("rows", rows.show, prepend_text_attr("placeholder", placeholder, prepend_text_attr("value", value, element_attrs(class, id, data_effect, extra_attrs))))
+  el("textarea", key, attrs, element_events(no_click(), input, enter, extra_events), "", Nil)
 
 // Use this for CSS classes; prefer small helpers like this over spelling raw `Attr("class", ...)` at call-sites.
 pub fun class_attr(value : string) : attr

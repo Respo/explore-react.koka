@@ -69,14 +69,31 @@ fun render_children(path : string, index : int, children : list<vnode>) : <div> 
     Nil -> ""
     Cons(child, rest) -> render_node(join_path(path, index), child) ++ render_children(path, index + 1, rest)
 
+fun render_attrs_excluding(attrs : list<attr>, excluded_name : string) : <div> string
+  match attrs
+    Nil -> ""
+    Cons(item, rest) ->
+      if attr/name(item) == excluded_name then render_attrs_excluding(rest, excluded_name)
+      else " " ++ attr/name(item) ++ "=\"" ++ html_escape(attr/value(item)) ++ "\"" ++ render_attrs_excluding(rest, excluded_name)
+
+fun has_direct_table_rows(parent_tag : string, prev_children : list<vnode>, next_children : list<vnode>) : <div> bool
+  if parent_tag != "table" then False
+  else any(prev_children, fn(c) vnode/tag(c) == "tr") || any(next_children, fn(c) vnode/tag(c) == "tr")
+
 // Render a VDOM subtree into deterministic HTML so that tests and patching stay stable.
 pub fun render_node(path : string, node : vnode) : <div> string
   val path_attr = Attr("data-kpath", path)
-  val open_tag = "<" ++ vnode/tag(node) ++ render_attrs(Cons(path_attr, vnode/attrs(node))) ++ render_listeners(vnode/listeners(node))
-  if vnode/tag(node) == "input" then
-    open_tag ++ " />"
+  val tag_name = vnode/tag(node)
+  if tag_name == "input" then
+    "<input" ++ render_attrs(Cons(path_attr, vnode/attrs(node))) ++ render_listeners(vnode/listeners(node)) ++ " />"
+  else if tag_name == "textarea" then
+    val initial_value = match find_attr(vnode/attrs(node), "value")
+      Just(found) -> attr/value(found)
+      Nothing -> vnode/text(node)
+    "<textarea" ++ render_attrs_excluding(Cons(path_attr, vnode/attrs(node)), "value") ++ render_listeners(vnode/listeners(node)) ++ ">" ++ html_escape(initial_value) ++ "</textarea>"
   else
-    open_tag ++ ">" ++ html_escape(vnode/text(node)) ++ render_children(path, 0, vnode/children(node)) ++ "</" ++ vnode/tag(node) ++ ">"
+    val open_tag = "<" ++ tag_name ++ render_attrs(Cons(path_attr, vnode/attrs(node))) ++ render_listeners(vnode/listeners(node))
+    open_tag ++ ">" ++ html_escape(vnode/text(node)) ++ render_children(path, 0, vnode/children(node)) ++ "</" ++ tag_name ++ ">"
 
 fun replace_patch(path : string, node : vnode) : <div> list<patch>
   [Patch(path, "replace", "", "", render_node(path, node))]
@@ -171,7 +188,7 @@ pub fun diff_node(path : string, previous : vnode, next : vnode) : <div> list<pa
   else if not(child_keys_eq(vnode/children(previous), vnode/children(next))) then
     val prev_children = vnode/children(previous)
     val next_children = vnode/children(next)
-    if all_unique_non_empty_keys(prev_children) && all_unique_non_empty_keys(next_children) then
+    if all_unique_non_empty_keys(prev_children) && all_unique_non_empty_keys(next_children) && not(has_direct_table_rows(vnode/tag(previous), prev_children, next_children)) then
       val (tokens, new_html, child_patches) = build_child_sync(path, prev_children, next_children)
       append_patches(
         diff_attr_patches(path, vnode/attrs(previous), vnode/attrs(next)),
