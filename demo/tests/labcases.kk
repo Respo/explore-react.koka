@@ -14,6 +14,7 @@ import demo/tests/appharness
 import demo/tests/support
 import explore/react/core
 import explore/react/action
+import explore/react/boundary
 import explore/react/state
 import explore/react/inspection
 
@@ -29,10 +30,12 @@ pub fun lab_local_routing_test() : <div> test_result
   Test_result("Workflow lab local listeners", "draft=" ++ inspect_incident_draft(h2.runtime_tree, 101) ++ ", expanded=" ++ inspect_incident_expanded(h2.runtime_tree, 101).show, inspect_incident_draft(h2.runtime_tree, 101) == "Shift traffic to backup POP." && inspect_incident_expanded(h2.runtime_tree, 101))
 
 fun lab_feature_pair_render(frame : runtime_frame) : <div> component_harness
-  val (next_frame, tree, effects, registry) = run_runtime_render(frame, fn(owner) run_stateful_component(owner, fn(current) div([
-    lab_panel(current, key = "left"),
-    lab_panel(current, key = "right"),
-  ])))
+  val (next_frame, tree, effects, registry) = run_runtime_render(frame, fn(owner) run_stateful_component(fn() portal_host {
+    div([
+      lab_panel(owner, key = "left"),
+      lab_panel(owner, key = "right"),
+    ])
+  }))
   Component_harness(runtime_frame/owner(next_frame), tree, effects, registry, runtime_frame/runtime_tree(next_frame))
 
 pub fun lab_feature_key_action_isolation_test() : <div> test_result

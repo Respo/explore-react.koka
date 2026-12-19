@@ -60,7 +60,7 @@ pub fun dialog_prompt_submit_test() : <div> test_result
 
 pub fun dialog_prompt_focus_effect_test() : <div> test_result
   val (opened, _open_audits) = capture_dialog_click(dialog_base_model(), dialog_open_payload("prompt"))
-  val (_next_item, overlay_node, effects, _handlers) = render_app(opened, Nil)
+  val (overlay_node, effects, _handlers) = render_app(opened, Nil)
   val expected_effect = component_effect_path("overlays", "dialog", "focus-dialog")
   Test_result(
     "Dialog prompt schedules focus effect",

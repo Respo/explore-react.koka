@@ -108,7 +108,7 @@ pub fun unified_action_observation_test() : <div> test_result
         Just(listener) -> {
           val (next_frame, actions) = run_runtime_action_observed(
             current_runtime_frame(component_harness/owner(h0), component_harness/runtime_tree(h0)),
-            fn(current_owner) run_registered_click(listener, current_owner))
+            fn() run_registered_click(listener))
           val editor = inspect_task_editor(runtime_frame/runtime_tree(next_frame), item)
           val expected_target = component_child_path(component_local_path("todo", "panel"), "tasks", task/id(item).show)
           val valid_actions = match actions

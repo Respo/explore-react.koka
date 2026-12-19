@@ -2,11 +2,13 @@ module demo/tests
 
 import demo/tests/support
 import demo/tests/basics
+import demo/tests/boundarycases
 import demo/tests/dialogcases
 import demo/tests/searchcases
 import demo/tests/statecases
 import demo/tests/todocases
 import demo/tests/labcases
+import demo/tests/uicases
 
 pub fun demo_test_results() : <div> list<test_result>
   [
@@ -84,7 +86,32 @@ pub fun demo_test_results() : <div> list<test_result>
     search_refresh_timeout_then_recover_test(),
     search_auto_cancelled_by_submit_test(),
     search_pick_starts_pending_test(),
+    use_local_snapshot_test(),
+    cross_app_composability_test(),
+    suspense_nested_isolation_test(),
+    transition_suspense_stale_test(),
+    ctl_abort_unwinds_hook_scope_test(),
+    error_boundary_isolation_test(),
+    context_override_test(),
+    portal_lifts_to_root_test(),
+    nested_portal_order_test(),
+    isolate_portals_discards_on_ctl_abort_test(),
+    ui_form_widgets_test(),
+    crud_template_flow_test(),
+    wizard_template_flow_test(),
+    nested_modal_drawer_dom_order_test(),
+    portal_keyed_sync_no_root_replace_test(),
+    dialog_overlay_presence_preserves_content_test(),
   ]
+
+pub fun dom_fx_test_result() : io test_result
+  boundarycases/dom_fx_pure_interception_test()
+
+pub fun presence_exit_test_result() : io test_result
+  uicases/presence_exit_and_set_attr_patch_test()
+
+pub fun presence_cancel_test_result() : io test_result
+  uicases/presence_reopen_cancels_exit_timer_test()
 
 pub fun effect_runtime_test_result() : io test_result
   statecases/effect_runtime_execution_test()
