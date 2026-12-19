@@ -159,38 +159,78 @@ pub fun coro_workflow_demo_cards(item : model) : app_view list<vnode>
 pub fun coro_dialog_overlay(item : model) : app_view vnode
   feature_root("overlays", "coro-dialog") {
     val (draft, set_draft) = use_local("prompt-draft", "")
-    val (last_title, set_last_title) = use_local("last-title", "")
-    match item.coro_dialog
-      Coro_dialog_prompt(req) -> {
-        if last_title != req.title then {
-          set_last_title(req.title)
-          set_draft(req.default_value)
-        } else ()
-      }
-      _ -> ()
+    val (prompt_init, set_prompt_init) = use_local("prompt-init", False)
+    val (snap_kind, set_snap_kind) = use_local("snap-kind", "")
+    val (snap_title, set_snap_title) = use_local("snap-title", "")
+    val (snap_msg, set_snap_msg) = use_local("snap-msg", "")
+    val (snap_confirm, set_snap_confirm) = use_local("snap-confirm", "Confirm")
+    val (snap_cancel, set_snap_cancel) = use_local("snap-cancel", "Cancel")
+    val (snap_placeholder, set_snap_placeholder) = use_local("snap-placeholder", "")
 
-    val (is_open, title, subtitle, body_nodes, footer_nodes) = match item.coro_dialog
-      Coro_dialog_none -> (False, "", "", Nil, Nil)
+    val effective_draft = match item.coro_dialog
+      Coro_dialog_prompt(req) -> {
+        if not(prompt_init) then {
+          set_prompt_init(True)
+          set_draft(req.default_value)
+          req.default_value
+        } else draft
+      }
+      _ -> {
+        if prompt_init then set_prompt_init(False) else ()
+        draft
+      }
+
+    match item.coro_dialog
+      Coro_dialog_confirm(req) -> {
+        if snap_kind != "confirm" then set_snap_kind("confirm") else ()
+        if snap_title != req.title then set_snap_title(req.title) else ()
+        if snap_msg != req.message then set_snap_msg(req.message) else ()
+        if snap_confirm != req.confirm_label then set_snap_confirm(req.confirm_label) else ()
+        if snap_cancel != req.cancel_label then set_snap_cancel(req.cancel_label) else ()
+      }
+      Coro_dialog_prompt(req) -> {
+        if snap_kind != "prompt" then set_snap_kind("prompt") else ()
+        if snap_title != req.title then set_snap_title(req.title) else ()
+        if snap_msg != req.message then set_snap_msg(req.message) else ()
+        if snap_confirm != req.confirm_label then set_snap_confirm(req.confirm_label) else ()
+        if snap_cancel != req.cancel_label then set_snap_cancel(req.cancel_label) else ()
+        if snap_placeholder != req.placeholder then set_snap_placeholder(req.placeholder) else ()
+      }
+      Coro_dialog_none -> ()
+
+    val is_open = match item.coro_dialog
+      Coro_dialog_none -> False
+      _ -> True
+
+    val display_view = match item.coro_dialog
+      Coro_dialog_none ->
+        if snap_kind == "confirm" then
+          Coro_dialog_confirm(Confirm_request(snap_title, snap_msg, snap_confirm, snap_cancel))
+        else if snap_kind == "prompt" then
+          Coro_dialog_prompt(Prompt_request(snap_title, snap_msg, effective_draft, snap_placeholder, snap_confirm, snap_cancel))
+        else Coro_dialog_none
+      active -> active
+
+    val (title, subtitle, body_nodes, footer_nodes) = match display_view
+      Coro_dialog_none -> ("", "", Nil, Nil)
       Coro_dialog_confirm(req) -> (
-        True,
         req.title,
         "Suspended `user_dialog` continuation — choose an action to resume.",
         [p(req.message, class = "case-detail")],
         [
-          ui_button(req.cancel_label, click = on_click("coro-cancel") { dismiss_dialog_flow() }),
-          ui_button(req.confirm_label, variant = "primary", click = on_click("coro-confirm") { respond_dialog_confirm(True) }),
+          ui_button(req.cancel_label, click = on_click("coro-cancel") { if is_open then dismiss_dialog_flow() else () }),
+          ui_button(req.confirm_label, variant = "primary", click = on_click("coro-confirm") { if is_open then respond_dialog_confirm(True) else () }),
         ])
       Coro_dialog_prompt(req) -> (
-        True,
         req.title,
         "Suspended `user_dialog` continuation — submit to pass `Just(value)` into `resume`.",
         [
           p(req.message, class = "case-detail"),
-          ui_input_field("coro-prompt-input", "Input", draft, placeholder = req.placeholder, on_change = fn(v) set_draft(v)),
+          ui_input_field("coro-prompt-input", "Input", effective_draft, placeholder = req.placeholder, on_change = fn(v) if is_open then set_draft(v) else ()),
         ],
         [
-          ui_button(req.cancel_label, click = on_click("coro-prompt-cancel") { dismiss_dialog_flow() }),
-          ui_button(req.confirm_label, variant = "primary", click = on_click("coro-prompt-submit") { respond_dialog_prompt(Just(draft)) }),
+          ui_button(req.cancel_label, click = on_click("coro-prompt-cancel") { if is_open then dismiss_dialog_flow() else () }),
+          ui_button(req.confirm_label, variant = "primary", click = on_click("coro-prompt-submit") { if is_open then respond_dialog_prompt(Just(effective_draft)) else () }),
         ])
 
     ui_modal(
@@ -198,7 +238,8 @@ pub fun coro_dialog_overlay(item : model) : app_view vnode
       open = is_open,
       title = title,
       subtitle = subtitle,
-      on_close = fn() dismiss_dialog_flow(),
+      on_close = fn() if is_open then dismiss_dialog_flow() else (),
+      on_exited = fn() set_snap_kind(""),
       body = fn() body_nodes,
       footer = footer_nodes)
   }

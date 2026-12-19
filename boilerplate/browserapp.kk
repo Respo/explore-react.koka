@@ -224,7 +224,8 @@ fun next_click_frame(payload : string, frame : runtime_frame, handlers : event_r
   match find_registered_click(handlers, payload)
     Just(found_click) -> run_runtime_action_observed(frame, fn() with_browser(fn() run_registered_click(found_click)))
     Nothing -> run_runtime_action_observed(frame, fn() {
-      with_browser_host {
+      if complete_unmounted_presence_exit(payload) then ()
+      else with_browser_host {
         if handle_coro_async_payload(payload) then ()
         else with_browser(fn() write_model(controller/dispatch_click(payload, read_model())))
       }

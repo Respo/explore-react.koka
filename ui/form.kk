@@ -111,7 +111,13 @@ pub fun ui_input_field<e::E>(
 ) : react<e> vnode
   component("ui-field", field_id) {
     val dom_id = scope_dom_id("inp")
+    val err_id = scope_dom_id("err")
+    val hint_id = scope_dom_id("hint")
     val input_cls = if error != "" then "input ui-input-error" else "input"
+    val validation_attrs =
+      if error != "" then [text_attr("aria-invalid", "true"), text_attr("aria-describedby", err_id)]
+      else if hint != "" then [text_attr("aria-describedby", hint_id)]
+      else Nil
     div([
       if label == "" then empty() else el("label", "", [class_attr("ui-field-label"), text_attr("for", dom_id)], Nil, label, Nil),
       input_text(
@@ -120,10 +126,11 @@ pub fun ui_input_field<e::E>(
         id = dom_id,
         class = input_cls,
         placeholder = placeholder,
+        extra_attrs = validation_attrs,
         input = on_input("change") fn(next_val) on_change(next_val),
         enter = on_enter("submit") { on_submit() }),
-      if error != "" then span(error, class = "ui-field-error")
-      else if hint != "" then span(hint, class = "ui-field-hint")
+      if error != "" then span(error, id = err_id, class = "ui-field-error")
+      else if hint != "" then span(hint, id = hint_id, class = "ui-field-hint")
       else empty(),
     ], key = "ui-field-" ++ field_id, class = "ui-field")
   }
@@ -139,7 +146,11 @@ pub fun ui_textarea_field<e::E>(
 ) : react<e> vnode
   component("ui-textarea", field_id) {
     val dom_id = scope_dom_id("ta")
+    val err_id = scope_dom_id("ta-err")
     val cls = if error != "" then "input ui-textarea ui-input-error" else "input ui-textarea"
+    val validation_attrs =
+      if error != "" then [text_attr("aria-invalid", "true"), text_attr("aria-describedby", err_id)]
+      else Nil
     div([
       if label == "" then empty() else el("label", "", [class_attr("ui-field-label"), text_attr("for", dom_id)], Nil, label, Nil),
       textarea(
@@ -149,8 +160,9 @@ pub fun ui_textarea_field<e::E>(
         class = cls,
         rows = rows,
         placeholder = placeholder,
+        extra_attrs = validation_attrs,
         input = on_input("change") fn(next_val) on_change(next_val)),
-      if error != "" then span(error, class = "ui-field-error") else empty(),
+      if error != "" then span(error, id = err_id, class = "ui-field-error") else empty(),
     ], key = "ui-textarea-" ++ field_id, class = "ui-field")
   }
 

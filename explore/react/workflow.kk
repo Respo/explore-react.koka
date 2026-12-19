@@ -120,13 +120,13 @@ pub fun await_delay(delay_ms : int, label : string = "delay") : <async_task> ()
 // `await_fetch` / `await_delay`), then re-raises `cancel_task` so outer
 // cancellation handlers compose cleanly.
 pub fun on_async_cancel<a,e::E>(
-  cleanup : (string) -> <async_task|e> (),
+  cleanup : (string) -> e (),
   action : () -> <async_task|e> a
 ) : <async_task|e> a
   with override
     ctl await_signal(req) resume(await_signal(req))
     ctl cancel_task(reason) {
-      cleanup(reason)
+      mask<async_task> { cleanup(reason) }
       cancel_task(reason)
     }
   action()

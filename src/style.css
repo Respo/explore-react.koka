@@ -2131,6 +2131,8 @@ body {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  position: relative;
+  z-index: 1;
 }
 
 .crud-search-input {

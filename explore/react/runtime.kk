@@ -12,6 +12,24 @@ pub fun run_registered_click<e::E>(item : registered_click<e>) : react_event<e> 
 pub fun run_registered_input<e::E>(item : registered_input<e>, value : string) : react_event<e> ()
   item.run.(value)
 
+val presence_finish_suffix = "/listeners/click/presence-finish-exit"
+
+// When a presence exit timer fires after its route has unmounted, the
+// component's finish listener is absent from the active registry. Complete its
+// stored `presence-phase` directly so returning to the route never gets stuck
+// in `"exiting"`.
+pub fun complete_unmounted_presence_exit(payload : string) : <local_state_write,div> bool
+  match ends-with(payload, presence_finish_suffix)
+    Nothing -> False
+    Just(scope_slice) -> {
+      val scope_name = scope_slice.string
+      if scope_name == "" then False
+      else {
+        set_named_state(State_slot(named_local_state_path(scope_name, "presence-phase")), string/state_codec, "closed")
+        True
+      }
+    }
+
 pub fun empty_event_registry<e::E>() : event_registry<e>
   Event_registry(Nil, Nil, Nil)
 

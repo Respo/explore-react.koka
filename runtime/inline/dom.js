@@ -204,7 +204,20 @@ function _reindex_kpath(el, newPath) {
   if (!(el instanceof Element)) {
     return;
   }
+  const oldPath = el.getAttribute("data-kpath");
   el.setAttribute("data-kpath", newPath);
+  if (oldPath != null && oldPath !== "" && oldPath !== newPath) {
+    const prefix = `${oldPath}.`;
+    const descendants = el.querySelectorAll("[data-kpath]");
+    for (let i = 0; i < descendants.length; i++) {
+      const node = descendants[i];
+      const currentPath = node.getAttribute("data-kpath");
+      if (currentPath != null && currentPath.startsWith(prefix)) {
+        node.setAttribute("data-kpath", `${newPath}${currentPath.slice(oldPath.length)}`);
+      }
+    }
+    return;
+  }
   const children = el.children;
   for (let i = 0; i < children.length; i++) {
     _reindex_kpath(children[i], `${newPath}.${i}`);
@@ -339,6 +352,9 @@ function _clear_attr(rootId, path, attrName) {
     if (current.value !== "") {
       current.value = "";
     }
+  }
+  if (attrName === "inert" && current.dataset.kDialogShell === "true") {
+    _sync_dialog_focus(_root_of(rootId));
   }
 }
 

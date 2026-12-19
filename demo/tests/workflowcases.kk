@@ -9,8 +9,10 @@ import demo/tests/support
 import explore/react/boundary
 import explore/react/core
 import explore/react/renderer
+import explore/react/runtime
 import explore/react/state
 import explore/react/workflow
+import ui/form
 import ui/overlay
 
 fun run_coro_action<a>(owner : model, action : () -> <app_store,browser_host,div> a) : <div> (a, model, list<string>)
@@ -221,3 +223,53 @@ pub fun overlay_aria_and_exit_inert_test() : <div> test_result
     "ui_modal exposes dialog ARIA semantics and marks exiting shell inert",
     "aria=" ++ has_aria.show ++ ", inert=" ++ has_inert.show,
     has_aria && has_inert)
+
+pub fun coro_prompt_initial_draft_and_exit_retention_test() : <div> test_result
+  val req = Prompt_request("Step 2 · Change Ticket", "Enter ticket ID", default_value = "CHG-402", placeholder = "CHG-402")
+  val m_open = initial_model()(route_name = "effects-lifecycle", coro_dialog = Coro_dialog_prompt(req))
+  val ((node1, _, _), tree1) = with_component_runtime(Nil, fn() {
+    run_component(group = "coro-test", key = "p", render = fn() portal_host { coro_dialog_overlay(m_open) })
+  })
+  val open_html = render_node("0", node1)
+  val has_default_first_render = contains(open_html, "value=\"CHG-402\"")
+  val m_closed = m_open(coro_dialog = Coro_dialog_none)
+  val ((node2, _, _), _) = with_component_runtime(tree1, fn() {
+    run_component(group = "coro-test", key = "p", render = fn() portal_host { coro_dialog_overlay(m_closed) })
+  })
+  val exit_html = render_node("0", node2)
+  val retains_content = contains(exit_html, "Step 2 · Change Ticket") && contains(exit_html, "Enter ticket ID") && contains(exit_html, "inert=\"\"")
+  Test_result(
+    "coro_dialog_overlay uses default draft on first render and retains content during exit",
+    "default=" ++ has_default_first_render.show ++ ", retains=" ++ retains_content.show,
+    has_default_first_render && retains_content)
+
+pub fun unmounted_presence_exit_completes_phase_test() : <div> test_result
+  val scope = "showcase-overlays/page/ui-modal/m1"
+  val seed = assoc_named_local_state(Nil, scope, "presence-phase", "exiting")
+  val payload = scope ++ "/listeners/click/presence-finish-exit"
+  val (handled, updated_tree) = run_local_action(seed, fn() complete_unmounted_presence_exit(payload))
+  val phase_after = read_named_local_state(updated_tree, scope, "presence-phase", "")
+  Test_result(
+    "complete_unmounted_presence_exit closes stored phase when route listener is absent",
+    "handled=" ++ handled.show ++ ", phase=" ++ phase_after,
+    handled && phase_after == "closed")
+
+pub fun form_field_validation_aria_test() : <div> test_result
+  val ((err_node, _, _), _) = with_component_runtime(Nil, fn() {
+    run_component(group = "form-a11y", key = "k", render = fn() portal_host {
+      div([
+        ui_input_field("svc", "Service", "", error = "Required", hint = "Service name", on_change = fn(_) ()),
+        ui_input_field("opt", "Optional", "ok", hint = "Helpful note", on_change = fn(_) ()),
+        ui_textarea_field("notes", "Notes", "", error = "Too short", on_change = fn(_) ()),
+      ])
+    })
+  })
+  val html = render_node("0", err_node)
+  val has_invalid = contains(html, "aria-invalid=\"true\"")
+  val has_err_desc = contains(html, "aria-describedby=\"err-") && contains(html, "id=\"err-")
+  val has_hint_desc = contains(html, "aria-describedby=\"hint-") && contains(html, "id=\"hint-")
+  val has_ta_err = contains(html, "aria-describedby=\"ta-err-") && contains(html, "id=\"ta-err-")
+  Test_result(
+    "Form fields associate error and hint messages via aria-invalid and aria-describedby",
+    "invalid=" ++ has_invalid.show ++ ", err=" ++ has_err_desc.show ++ ", hint=" ++ has_hint_desc.show ++ ", ta=" ++ has_ta_err.show,
+    has_invalid && has_err_desc && has_hint_desc && has_ta_err)

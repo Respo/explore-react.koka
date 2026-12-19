@@ -112,6 +112,9 @@ pub fun demo_test_results() : <div> list<test_result>
     table_direct_tr_falls_back_to_replace_test(),
     inner_suspense_preserves_unvisited_child_state_test(),
     overlay_aria_and_exit_inert_test(),
+    coro_prompt_initial_draft_and_exit_retention_test(),
+    unmounted_presence_exit_completes_phase_test(),
+    form_field_validation_aria_test(),
   ]
 
 pub fun dom_fx_test_result() : io test_result
