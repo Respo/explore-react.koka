@@ -69,14 +69,31 @@ fun render_children(path : string, index : int, children : list<vnode>) : <div> 
     Nil -> ""
     Cons(child, rest) -> render_node(join_path(path, index), child) ++ render_children(path, index + 1, rest)
 
+fun render_attrs_excluding(attrs : list<attr>, excluded_name : string) : <div> string
+  match attrs
+    Nil -> ""
+    Cons(item, rest) ->
+      if attr/name(item) == excluded_name then render_attrs_excluding(rest, excluded_name)
+      else " " ++ attr/name(item) ++ "=\"" ++ html_escape(attr/value(item)) ++ "\"" ++ render_attrs_excluding(rest, excluded_name)
+
+fun has_direct_table_rows(parent_tag : string, prev_children : list<vnode>, next_children : list<vnode>) : <div> bool
+  if parent_tag != "table" then False
+  else any(prev_children, fn(c) vnode/tag(c) == "tr") || any(next_children, fn(c) vnode/tag(c) == "tr")
+
 // Render a VDOM subtree into deterministic HTML so that tests and patching stay stable.
 pub fun render_node(path : string, node : vnode) : <div> string
   val path_attr = Attr("data-kpath", path)
-  val open_tag = "<" ++ vnode/tag(node) ++ render_attrs(Cons(path_attr, vnode/attrs(node))) ++ render_listeners(vnode/listeners(node))
-  if vnode/tag(node) == "input" then
-    open_tag ++ " />"
+  val tag_name = vnode/tag(node)
+  if tag_name == "input" then
+    "<input" ++ render_attrs(Cons(path_attr, vnode/attrs(node))) ++ render_listeners(vnode/listeners(node)) ++ " />"
+  else if tag_name == "textarea" then
+    val initial_value = match find_attr(vnode/attrs(node), "value")
+      Just(found) -> attr/value(found)
+      Nothing -> vnode/text(node)
+    "<textarea" ++ render_attrs_excluding(Cons(path_attr, vnode/attrs(node)), "value") ++ render_listeners(vnode/listeners(node)) ++ ">" ++ html_escape(initial_value) ++ "</textarea>"
   else
-    open_tag ++ ">" ++ html_escape(vnode/text(node)) ++ render_children(path, 0, vnode/children(node)) ++ "</" ++ vnode/tag(node) ++ ">"
+    val open_tag = "<" ++ tag_name ++ render_attrs(Cons(path_attr, vnode/attrs(node))) ++ render_listeners(vnode/listeners(node))
+    open_tag ++ ">" ++ html_escape(vnode/text(node)) ++ render_children(path, 0, vnode/children(node)) ++ "</" ++ tag_name ++ ">"
 
 fun replace_patch(path : string, node : vnode) : <div> list<patch>
   [Patch(path, "replace", "", "", render_node(path, node))]
@@ -86,6 +103,46 @@ fun set_attr_patch(path : string, name : string, value : string) : list<patch>
 
 fun clear_attr_patch(path : string, name : string) : list<patch>
   [Patch(path, "clear-attr", name, "", "")]
+
+fun sync_children_patch(path : string, plan : string, html : string) : list<patch>
+  [Patch(path, "sync-children", "", plan, html)]
+
+fun has_key_in(items : list<string>, target : string) : <div> bool
+  match items
+    Nil -> False
+    Cons(head, rest) -> if head == target then True else has_key_in(rest, target)
+
+fun all_unique_non_empty_keys(nodes : list<vnode>, seen : list<string> = Nil) : <div> bool
+  match nodes
+    Nil -> True
+    Cons(node, rest) ->
+      val k = vnode/key(node)
+      if k == "" || has_key_in(seen, k) then False
+      else all_unique_non_empty_keys(rest, Cons(k, seen))
+
+fun find_indexed_by_key(nodes : list<vnode>, target_key : string, index : int = 0) : <div> maybe<(int, vnode)>
+  match nodes
+    Nil -> Nothing
+    Cons(node, rest) ->
+      if vnode/key(node) == target_key then Just((index, node))
+      else find_indexed_by_key(rest, target_key, index + 1)
+
+fun join_plan_tokens(tokens : list<string>) : <div> string
+  match tokens
+    Nil -> ""
+    Cons(only, Nil) -> only
+    Cons(head, rest) -> head ++ "," ++ join_plan_tokens(rest)
+
+fun build_child_sync(path : string, prev_children : list<vnode>, next_children : list<vnode>, next_index : int = 0) : <div> (list<string>, string, list<patch>)
+  match next_children
+    Nil -> (Nil, "", Nil)
+    Cons(next_child, rest) ->
+      val child_path = join_path(path, next_index)
+      val (token, node_html, child_patches) = match find_indexed_by_key(prev_children, vnode/key(next_child))
+        Just((old_idx, old_child)) -> (old_idx.show, "", diff_node(child_path, old_child, next_child))
+        Nothing -> ("new", render_node(child_path, next_child), Nil)
+      val (rest_tokens, rest_html, rest_patches) = build_child_sync(path, prev_children, rest, next_index + 1)
+      (Cons(token, rest_tokens), node_html ++ rest_html, append_patches(child_patches, rest_patches))
 
 fun append_patches(left : list<patch>, right : list<patch>) : <div> list<patch>
   match left
@@ -128,7 +185,16 @@ pub fun diff_node(path : string, previous : vnode, next : vnode) : <div> list<pa
   else if vnode/key(previous) != vnode/key(next) then replace_patch(path, next)
   else if not(listeners_eq(vnode/listeners(previous), vnode/listeners(next))) then replace_patch(path, next)
   else if vnode/text(previous) != vnode/text(next) then replace_patch(path, next)
-  else if not(child_keys_eq(vnode/children(previous), vnode/children(next))) then replace_patch(path, next)
+  else if not(child_keys_eq(vnode/children(previous), vnode/children(next))) then
+    val prev_children = vnode/children(previous)
+    val next_children = vnode/children(next)
+    if all_unique_non_empty_keys(prev_children) && all_unique_non_empty_keys(next_children) && not(has_direct_table_rows(vnode/tag(previous), prev_children, next_children)) then
+      val (tokens, new_html, child_patches) = build_child_sync(path, prev_children, next_children)
+      append_patches(
+        diff_attr_patches(path, vnode/attrs(previous), vnode/attrs(next)),
+        append_patches(sync_children_patch(path, join_plan_tokens(tokens), new_html), child_patches))
+    else
+      replace_patch(path, next)
   else append_patches(diff_attr_patches(path, vnode/attrs(previous), vnode/attrs(next)), diff_children(path, 0, vnode/children(previous), vnode/children(next)))
 
 // Apply previously computed patches through the DOM bridge. The browser remains the only imperative surface.
@@ -142,6 +208,8 @@ pub fun apply_patches(root_id : string, patches : list<patch>) : <div,io> ()
         patch_attr(root_id, patch/path(item), patch/name(item), patch/value(item))
       else if patch/kind(item) == "clear-attr" then
         clear_attr(root_id, patch/path(item), patch/name(item))
+      else if patch/kind(item) == "sync-children" then
+        sync_children(root_id, patch/path(item), patch/value(item), patch/html(item))
       else
         ()
       apply_patches(root_id, rest)

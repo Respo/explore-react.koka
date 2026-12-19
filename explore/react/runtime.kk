@@ -6,16 +6,34 @@ import explore/react/state
 // import path. The runtime works with opaque state entries and registered typed
 // callbacks; business views never call these functions.
 
-pub fun run_registered_click<s,e::E>(item : registered_click<s,e>, owner : s) : <div|e> s
-  item.run.(owner)
+pub fun run_registered_click<e::E>(item : registered_click<e>) : react_event<e> ()
+  item.run.()
 
-pub fun run_registered_input<s,e::E>(item : registered_input<s,e>, value : string, owner : s) : <div|e> s
-  item.run.(value, owner)
+pub fun run_registered_input<e::E>(item : registered_input<e>, value : string) : react_event<e> ()
+  item.run.(value)
 
-pub fun empty_event_registry<s,e::E>() : event_registry<s,e>
+val presence_finish_suffix = "/listeners/click/presence-finish-exit"
+
+// When a presence exit timer fires after its route has unmounted, the
+// component's finish listener is absent from the active registry. Complete its
+// stored `presence-phase` directly so returning to the route never gets stuck
+// in `"exiting"`.
+pub fun complete_unmounted_presence_exit(payload : string) : <local_state_write,div> bool
+  match ends-with(payload, presence_finish_suffix)
+    Nothing -> False
+    Just(scope_slice) -> {
+      val scope_name = scope_slice.string
+      if scope_name == "" then False
+      else {
+        set_named_state(State_slot(named_local_state_path(scope_name, "presence-phase")), string/state_codec, "closed")
+        True
+      }
+    }
+
+pub fun empty_event_registry<e::E>() : event_registry<e>
   Event_registry(Nil, Nil, Nil)
 
-pub struct registered_effect(path : string, cleanup : () -> io ())
+pub struct registered_effect(path : string, cleanup : () -> <dom_fx,io> ())
 
 pub fun empty_effect_registry() : list<registered_effect>
   Nil
@@ -32,7 +50,7 @@ fun find_registered_effect(items : list<registered_effect>, path : string) : may
     Nil -> Nothing
     Cons(item, rest) -> if registered_effect/path(item) == path then Just(item) else find_registered_effect(rest, path)
 
-fun run_cleanup_safely(action : () -> io ()) : io string
+fun run_cleanup_safely(action : () -> <dom_fx,io> ()) : <dom_fx,io> string
   try(
     fn() {
       action()
@@ -43,8 +61,8 @@ fun run_cleanup_safely(action : () -> io ()) : io string
 fun cleanup_registered_effect(
   registry : list<registered_effect>,
   path : string,
-  on_error : (string) -> io ()
-) : io list<registered_effect>
+  on_error : (string) -> <dom_fx,io> ()
+) : <dom_fx,io> list<registered_effect>
   match find_registered_effect(registry, path)
     Nothing -> registry
     Just(found) -> {
@@ -58,8 +76,8 @@ fun cleanup_registered_effect(
 pub fun run_scheduled_effect(
   registry : list<registered_effect>,
   item : scheduled_effect,
-  on_error : (string) -> io ()
-) : io list<registered_effect>
+  on_error : (string) -> <dom_fx,io> ()
+) : <dom_fx,io> list<registered_effect>
   val next_registry = cleanup_registered_effect(registry, scheduled_effect/path(item), on_error)
   match scheduled_effect/kind(item)
     Effect_cleanup -> next_registry
@@ -70,8 +88,8 @@ pub fun run_scheduled_effect(
 
 pub fun dispose_effect_registry(
   registry : list<registered_effect>,
-  on_error : (string) -> io ()
-) : io list<registered_effect>
+  on_error : (string) -> <dom_fx,io> ()
+) : <dom_fx,io> list<registered_effect>
   match registry
     Nil -> Nil
     Cons(item, rest) -> {

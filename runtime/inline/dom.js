@@ -8,8 +8,69 @@ function _root_of(rootId) {
   return root;
 }
 
+const _dialogFocusStack = [];
+
+function _focusable_in(container) {
+  const selector = [
+    "a[href]",
+    "button:not([disabled])",
+    "input:not([disabled])",
+    "textarea:not([disabled])",
+    "select:not([disabled])",
+    '[tabindex]:not([tabindex="-1"])',
+  ].join(",");
+  return Array.from(container.querySelectorAll(selector)).filter((el) => {
+    if (!(el instanceof HTMLElement)) return false;
+    if (el.closest("[inert]")) return false;
+    return el.offsetParent !== null || el === document.activeElement;
+  });
+}
+
+function _sync_dialog_focus(root) {
+  const activeShells = Array.from(
+    root.querySelectorAll('[data-k-dialog-shell="true"]')
+  ).filter((el) => el instanceof HTMLElement);
+  const activeSet = new Set(activeShells);
+
+  let poppedPrevFocus = null;
+  for (let i = _dialogFocusStack.length - 1; i >= 0; i--) {
+    if (!activeSet.has(_dialogFocusStack[i].shell)) {
+      const removed = _dialogFocusStack.splice(i, 1)[0];
+      if (poppedPrevFocus == null) {
+        poppedPrevFocus = removed.prevFocus;
+      }
+    }
+  }
+
+  for (const shell of activeShells) {
+    if (!_dialogFocusStack.some((entry) => entry.shell === shell)) {
+      const prev =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      _dialogFocusStack.push({ shell, prevFocus: prev });
+    }
+  }
+
+  if (_dialogFocusStack.length > 0) {
+    const top = _dialogFocusStack[_dialogFocusStack.length - 1].shell;
+    if (!(document.activeElement instanceof Node) || !top.contains(document.activeElement)) {
+      const focusables = _focusable_in(top);
+      const target =
+        focusables[0] ?? top.querySelector('[role="dialog"], [tabindex="-1"]');
+      if (target instanceof HTMLElement) {
+        target.focus({ preventScroll: true });
+      }
+    }
+  } else if (poppedPrevFocus instanceof HTMLElement && poppedPrevFocus.isConnected) {
+    poppedPrevFocus.focus({ preventScroll: true });
+  }
+}
+
 function _mount_html(rootId, html) {
-  _root_of(rootId).innerHTML = html;
+  const root = _root_of(rootId);
+  root.innerHTML = html;
+  _sync_dialog_focus(root);
 }
 
 function _attach_events(rootId) {
@@ -32,13 +93,6 @@ function _attach_events(rootId) {
 
     if (clickable instanceof HTMLElement) {
       const payload = String(clickable.dataset.kClick ?? "");
-
-      if (clickable.dataset.kDialogDismiss === "true") {
-        event.preventDefault();
-        _dispatch_dialog_dismiss(rootId, payload);
-        return;
-      }
-
       globalThis.__kokaDispatchClick?.(payload);
     }
   });
@@ -83,6 +137,35 @@ function _attach_events(rootId) {
   });
 
   window.addEventListener("keydown", (event) => {
+    if (event.key === "Tab") {
+      const dialogShell = _active_dialog_shell(root);
+      if (!(dialogShell instanceof HTMLElement)) {
+        return;
+      }
+      const focusables = _focusable_in(dialogShell);
+      if (focusables.length === 0) {
+        event.preventDefault();
+        const fallback = dialogShell.querySelector('[role="dialog"], [tabindex="-1"]');
+        if (fallback instanceof HTMLElement) {
+          fallback.focus({ preventScroll: true });
+        }
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || !(active instanceof Node) || !dialogShell.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !(active instanceof Node) || !dialogShell.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      }
+      return;
+    }
+
     if (event.key !== "Escape") {
       return;
     }
@@ -100,7 +183,7 @@ function _attach_events(rootId) {
     }
 
     event.preventDefault();
-    _dispatch_dialog_dismiss(rootId, payload);
+    globalThis.__kokaDispatchClick?.(payload);
   });
 
   window.addEventListener("hashchange", () => {
@@ -109,53 +192,88 @@ function _attach_events(rootId) {
 }
 
 function _active_dialog_shell(root) {
-  const shell = root.querySelector("[data-k-dialog-shell='true']");
-  return shell instanceof HTMLElement ? shell : null;
+  const shells = root.querySelectorAll("[data-k-dialog-shell='true']");
+  if (shells.length === 0) {
+    return null;
+  }
+  const top = shells[shells.length - 1];
+  return top instanceof HTMLElement ? top : null;
 }
 
-function _clone_dialog_for_exit(shell) {
-  const cloned = shell.cloneNode(true);
+function _reindex_kpath(el, newPath) {
+  if (!(el instanceof Element)) {
+    return;
+  }
+  const oldPath = el.getAttribute("data-kpath");
+  el.setAttribute("data-kpath", newPath);
+  if (oldPath != null && oldPath !== "" && oldPath !== newPath) {
+    const prefix = `${oldPath}.`;
+    const descendants = el.querySelectorAll("[data-kpath]");
+    for (let i = 0; i < descendants.length; i++) {
+      const node = descendants[i];
+      const currentPath = node.getAttribute("data-kpath");
+      if (currentPath != null && currentPath.startsWith(prefix)) {
+        node.setAttribute("data-kpath", `${newPath}${currentPath.slice(oldPath.length)}`);
+      }
+    }
+    return;
+  }
+  const children = el.children;
+  for (let i = 0; i < children.length; i++) {
+    _reindex_kpath(children[i], `${newPath}.${i}`);
+  }
+}
 
-  if (!(cloned instanceof HTMLElement)) {
+function _sync_children(rootId, path, planStr, newHtml) {
+  const parent = _node_at(rootId, path);
+
+  if (!(parent instanceof Element)) {
     return;
   }
 
-  cloned.classList.add("dialog-exit-ghost");
-  cloned
-    .querySelectorAll(
-      "[data-k-click],[data-k-input],[data-k-enter],[data-k-dialog-dismiss]",
-    )
-    .forEach((node) => {
-      if (node instanceof Element) {
-        node.removeAttribute("data-k-click");
-        node.removeAttribute("data-k-input");
-        node.removeAttribute("data-k-enter");
-        node.removeAttribute("data-k-dialog-dismiss");
+  const oldChildren = Array.from(parent.children);
+  const plan = planStr === "" ? [] : String(planStr).split(",");
+  const template = document.createElement("template");
+  template.innerHTML = String(newHtml || "");
+  const newNodes = Array.from(template.content.children);
+
+  let newCursor = 0;
+  const keptIndices = new Set();
+  const desired = [];
+
+  for (let j = 0; j < plan.length; j++) {
+    const token = plan[j];
+    if (token === "new") {
+      const created = newNodes[newCursor++];
+      if (created instanceof Element) {
+        desired.push({ node: created, reindex: false });
       }
-    });
-
-  document.body.appendChild(cloned);
-
-  window.requestAnimationFrame(() => {
-    window.requestAnimationFrame(() => {
-      cloned.classList.add("dialog-exit-ghost-leaving");
-    });
-  });
-
-  window.setTimeout(() => {
-    cloned.remove();
-  }, 280);
-}
-
-function _dispatch_dialog_dismiss(rootId, payload) {
-  const root = _root_of(rootId);
-  const shell = _active_dialog_shell(root);
-
-  if (shell instanceof HTMLElement) {
-    _clone_dialog_for_exit(shell);
+    } else {
+      const oldIdx = Number(token);
+      if (Number.isInteger(oldIdx) && oldIdx >= 0 && oldIdx < oldChildren.length) {
+        keptIndices.add(oldIdx);
+        desired.push({ node: oldChildren[oldIdx], reindex: oldIdx !== j });
+      }
+    }
   }
 
-  globalThis.__kokaDispatchClick?.(payload);
+  for (let i = 0; i < oldChildren.length; i++) {
+    if (!keptIndices.has(i)) {
+      oldChildren[i].remove();
+    }
+  }
+
+  for (let j = 0; j < desired.length; j++) {
+    const entry = desired[j];
+    const currentAt = parent.children[j] ?? null;
+    if (currentAt !== entry.node) {
+      parent.insertBefore(entry.node, currentAt);
+    }
+    if (entry.reindex) {
+      _reindex_kpath(entry.node, `${path}.${j}`);
+    }
+  }
+  _sync_dialog_focus(_root_of(rootId));
 }
 
 function _patch_html(rootId, path, html) {
@@ -163,6 +281,7 @@ function _patch_html(rootId, path, html) {
 
   if (path === "0") {
     root.innerHTML = html;
+    _sync_dialog_focus(root);
     return;
   }
 
@@ -179,6 +298,7 @@ function _patch_html(rootId, path, html) {
   if (next != null) {
     current.replaceWith(next);
   }
+  _sync_dialog_focus(root);
 }
 
 function _node_at(rootId, path) {
@@ -198,16 +318,20 @@ function _patch_attr(rootId, path, attrName, attrValue) {
     return;
   }
 
-  current.setAttribute(attrName, attrValue);
-
-  if (
-    attrName === "value" &&
-    (current instanceof HTMLInputElement ||
-      current instanceof HTMLTextAreaElement)
-  ) {
+  if (attrName === "value" && current instanceof HTMLTextAreaElement) {
     if (current.value !== attrValue) {
       current.value = attrValue;
     }
+  } else {
+    current.setAttribute(attrName, attrValue);
+    if (attrName === "value" && current instanceof HTMLInputElement) {
+      if (current.value !== attrValue) {
+        current.value = attrValue;
+      }
+    }
+  }
+  if (attrName === "data-k-dialog-shell") {
+    _sync_dialog_focus(_root_of(rootId));
   }
 }
 
@@ -228,6 +352,9 @@ function _clear_attr(rootId, path, attrName) {
     if (current.value !== "") {
       current.value = "";
     }
+  }
+  if (attrName === "inert" && current.dataset.kDialogShell === "true") {
+    _sync_dialog_focus(_root_of(rootId));
   }
 }
 
@@ -304,6 +431,30 @@ function _browser_confirm(message) {
 
 function _browser_log(message) {
   console.log(message);
+}
+
+const _active_timers = new Map();
+
+function _browser_schedule_timer(timerKey, delayMs, payload) {
+  _browser_cancel_timer(timerKey);
+  const key = String(timerKey);
+  const handle = window.setTimeout(
+    () => {
+      _active_timers.delete(key);
+      globalThis.__kokaDispatchClick?.(String(payload));
+    },
+    Number(delayMs) || 0,
+  );
+  _active_timers.set(key, handle);
+}
+
+function _browser_cancel_timer(timerKey) {
+  const key = String(timerKey);
+  const existing = _active_timers.get(key);
+  if (existing !== undefined) {
+    window.clearTimeout(existing);
+    _active_timers.delete(key);
+  }
 }
 
 function _browser_schedule_click(payload, delay) {

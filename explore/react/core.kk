@@ -90,6 +90,58 @@ pub fun h1(text : string, class : string = "", key : string = "", id : string = 
 pub fun h2(text : string, class : string = "", key : string = "", id : string = "", data_effect : string = "", extra_attrs : list<attr> = Nil) : vnode
   el("h2", key, element_attrs(class, id, data_effect, extra_attrs), Nil, text, Nil)
 
+pub fun empty() : vnode
+  el("span", "", [Attr("class", "k-empty")], Nil, "", Nil)
+
+pub fun main_el(children : list<vnode>, class : string = "", key : string = "", id : string = "", data_effect : string = "", extra_attrs : list<attr> = Nil) : vnode
+  el("main", key, element_attrs(class, id, data_effect, extra_attrs), Nil, "", children)
+
+pub fun footer(children : list<vnode>, class : string = "", key : string = "", id : string = "", data_effect : string = "", extra_attrs : list<attr> = Nil) : vnode
+  el("footer", key, element_attrs(class, id, data_effect, extra_attrs), Nil, "", children)
+
+pub fun pre(text : string, class : string = "", key : string = "", id : string = "", data_effect : string = "", extra_attrs : list<attr> = Nil) : vnode
+  el("pre", key, element_attrs(class, id, data_effect, extra_attrs), Nil, text, Nil)
+
+pub fun code_el(text : string, class : string = "", key : string = "", id : string = "", data_effect : string = "", extra_attrs : list<attr> = Nil) : vnode
+  el("code", key, element_attrs(class, id, data_effect, extra_attrs), Nil, text, Nil)
+
+pub fun hr(class : string = "", key : string = "", id : string = "", extra_attrs : list<attr> = Nil) : vnode
+  el("hr", key, element_attrs(class, id, "", extra_attrs), Nil, "", Nil)
+
+pub fun a_link(
+  text : string,
+  href : string = "#",
+  class : string = "",
+  key : string = "",
+  id : string = "",
+  click : listener = no_click(),
+  extra_attrs : list<attr> = Nil,
+  extra_events : list<listener> = Nil
+) : vnode
+  val attrs = prepend_text_attr("href", href, element_attrs(class, id, "", extra_attrs))
+  el("a", key, attrs, element_events(click, no_input(), no_enter(), extra_events), text, Nil)
+
+pub fun table_el(children : list<vnode>, class : string = "", key : string = "", id : string = "", data_effect : string = "", extra_attrs : list<attr> = Nil) : vnode
+  el("table", key, element_attrs(class, id, data_effect, extra_attrs), Nil, "", children)
+
+pub fun thead(children : list<vnode>, class : string = "", key : string = "", id : string = "", data_effect : string = "", extra_attrs : list<attr> = Nil) : vnode
+  el("thead", key, element_attrs(class, id, data_effect, extra_attrs), Nil, "", children)
+
+pub fun tbody(children : list<vnode>, class : string = "", key : string = "", id : string = "", data_effect : string = "", extra_attrs : list<attr> = Nil) : vnode
+  el("tbody", key, element_attrs(class, id, data_effect, extra_attrs), Nil, "", children)
+
+pub fun tr(children : list<vnode>, class : string = "", key : string = "", id : string = "", data_effect : string = "", extra_attrs : list<attr> = Nil) : vnode
+  el("tr", key, element_attrs(class, id, data_effect, extra_attrs), Nil, "", children)
+
+pub fun th(text : string, class : string = "", key : string = "", id : string = "", data_effect : string = "", extra_attrs : list<attr> = Nil) : vnode
+  el("th", key, element_attrs(class, id, data_effect, extra_attrs), Nil, text, Nil)
+
+pub fun td(children : list<vnode>, class : string = "", key : string = "", id : string = "", data_effect : string = "", extra_attrs : list<attr> = Nil) : vnode
+  el("td", key, element_attrs(class, id, data_effect, extra_attrs), Nil, "", children)
+
+pub fun td_text(text : string, class : string = "", key : string = "", id : string = "", data_effect : string = "", extra_attrs : list<attr> = Nil) : vnode
+  el("td", key, element_attrs(class, id, data_effect, extra_attrs), Nil, text, Nil)
+
 pub fun h3(text : string, class : string = "", key : string = "", id : string = "", data_effect : string = "", extra_attrs : list<attr> = Nil) : vnode
   el("h3", key, element_attrs(class, id, data_effect, extra_attrs), Nil, text, Nil)
 
@@ -137,6 +189,22 @@ pub fun input_text(
 ) : vnode
   val attrs = prepend_text_attr("placeholder", placeholder, prepend_text_attr("value", value, prepend_text_attr("type", "text", element_attrs(class, id, data_effect, extra_attrs))))
   el("input", key, attrs, element_events(no_click(), input, enter, extra_events), "", Nil)
+
+pub fun textarea(
+  value : string,
+  placeholder : string = "",
+  rows : int = 3,
+  class : string = "",
+  key : string = "",
+  id : string = "",
+  data_effect : string = "",
+  input : listener = no_input(),
+  enter : listener = no_enter(),
+  extra_attrs : list<attr> = Nil,
+  extra_events : list<listener> = Nil
+) : vnode
+  val attrs = prepend_text_attr("rows", rows.show, prepend_text_attr("placeholder", placeholder, prepend_text_attr("value", value, element_attrs(class, id, data_effect, extra_attrs))))
+  el("textarea", key, attrs, element_events(no_click(), input, enter, extra_events), "", Nil)
 
 // Use this for CSS classes; prefer small helpers like this over spelling raw `Attr("class", ...)` at call-sites.
 pub fun class_attr(value : string) : attr

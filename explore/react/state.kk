@@ -1,6 +1,7 @@
 module explore/react/state
 
 import explore/react/action
+import explore/react/boundary
 import explore/react/core
 
 pub effect local_state_read
@@ -11,15 +12,24 @@ pub effect local_state_write
   fun update_named_state<a>(entry_slot : state_slot, codec : state_codec<a>, fallback : a, update : (a) -> a) : ()
   fun clear_local_state(path : string) : ()
 
+pub effect dom_fx
+  fun fx_focus(marker : string) : ()
+  fun fx_flash(marker : string, class_name : string) : ()
+  fun fx_log(message : string) : ()
+  fun fx_schedule_timer(timer_key : string, delay_ms : int, payload : string) : ()
+  fun fx_cancel_timer(timer_key : string) : ()
+
 pub effect hook_effects
-  fun use_named_effect(effect_slot : state_slot, deps : list<string>, cleanup : () -> io (), action : () -> io ()) : ()
-  fun use_effect(deps : list<string>, cleanup : () -> io (), action : () -> io ()) : ()
+  fun use_named_effect(effect_slot : state_slot, deps : list<string>, cleanup : () -> <dom_fx,io> (), action : () -> <dom_fx,io> ()) : ()
+  fun use_effect(deps : list<string>, cleanup : () -> <dom_fx,io> (), action : () -> <dom_fx,io> ()) : ()
 
 pub effect hook_scope
   fun push_hook_scope(scope_name : string) : ()
   fun push_feature_scope(group_name : string, key_name : string) : ()
   fun visit_component_scope(scope_name : string) : ()
   fun finish_feature_scope() : ()
+  fun abort_feature_scope() : ()
+  fun mark_feature_aborted() : ()
   fun pop_hook_scope() : ()
   fun current_hook_scope_name() : string
   fun resolve_feature_key(default_key : string) : string
@@ -33,18 +43,20 @@ pub effect hook_state
   fun use_state<a>(fallback : a, ?state_codec : state_codec<a>) : a
   fun use_state_pair<a>(fallback : a, ?state_codec : state_codec<a>) : (a, (a) -> <local_state_write,div> ())
 
-pub effect listener_registry<s,e::E>
-  fun register_listener(entry_slot : state_slot, registration : listener_registration<s,e>) : listener
+pub alias react_event<e::E> = <action_observation,local_state_read,local_state_write,div|e>
 
-// The complete capability row available while rendering a stateful component.
-// Applications can bind this once to their owner and host effects instead of
-// repeating framework internals in every component signature.
-pub alias component_effect<s,e::E> = <hook_scope,hook_state,local_state_read,local_state_write,hook_effects,listener_registry<s,e>,div>
+pub effect listener_registry<e::E>
+  fun register_listener(entry_slot : state_slot, registration : listener_registration<e>) : listener
 
-pub type listener_registration<s,e::E>
-  Click_registration(semantic_name : string, run : (s) -> <div|e> s)
-  Input_registration(semantic_name : string, run : (string, s) -> <div|e> s)
-  Enter_registration(semantic_name : string, run : (s) -> <div|e> s)
+// The complete capability row available while rendering any stateful component.
+// Components are polymorphic over their event effect `e`, so generic components
+// compose directly into any application without owner-type adapters.
+pub alias react<e::E> = <hook_scope,hook_state,local_state_read,local_state_write,hook_effects,listener_registry<e>,portal,div>
+
+pub type listener_registration<e::E>
+  Click_registration(semantic_name : string, run_click : () -> react_event<e> ())
+  Input_registration(semantic_name : string, run_input : (string) -> react_event<e> ())
+  Enter_registration(semantic_name : string, run_enter : () -> react_event<e> ())
 
 pub struct state_slot(path : string)
 
@@ -115,18 +127,18 @@ pub type scheduled_effect_kind
 pub struct scheduled_effect(
   path : string,
   kind : scheduled_effect_kind,
-  run : () -> io (),
-  cleanup : () -> io ())
-pub struct registered_click<s,e::E>(id : string, semantic_name : string, run : (s) -> <div|e> s)
-pub struct registered_input<s,e::E>(id : string, semantic_name : string, run : (string, s) -> <div|e> s)
-pub struct event_registry<s,e::E>(clicks : list<registered_click<s,e>>, inputs : list<registered_input<s,e>>, warnings : list<string>)
+  run : () -> <dom_fx,io> (),
+  cleanup : () -> <dom_fx,io> ())
+pub struct registered_click<e::E>(id : string, semantic_name : string, run : () -> react_event<e> ())
+pub struct registered_input<e::E>(id : string, semantic_name : string, run : (string) -> react_event<e> ())
+pub struct event_registry<e::E>(clicks : list<registered_click<e>>, inputs : list<registered_input<e>>, warnings : list<string>)
 struct hook_frame(
   scope_name : string,
   next_state_index : int,
   next_effect_index : int,
   feature_group_name : string,
   feature_key_name : string)
-struct feature_visit_frame(root_scope : string, visited_scopes : list<string>)
+struct feature_visit_frame(root_scope : string, visited_scopes : list<string>, aborted : bool)
 
 fun state_codec_read(item : state_codec<a>, entry : state_entry) : maybe<a>
   item.decode.(entry.version, entry.payload)
@@ -181,6 +193,12 @@ pub val string/state_codec : state_codec<string> = State_codec(
   decode = fn(version, payload) if version == 1 then Just(payload) else Nothing,
   encode = fn(value) value)
 
+pub val int/state_codec : state_codec<int> = State_codec(
+  schema = "respo/int",
+  version = 1,
+  decode = fn(version, payload) if version == 1 then parse-int(payload) else Nothing,
+  encode = fn(value) value.show)
+
 pub val bool/state_codec : state_codec<bool> = State_codec(
   schema = "respo/bool",
   version = 1,
@@ -200,22 +218,22 @@ pub fun with_component_runtime<a,e>(tree : list<state_entry>, action : () -> <co
     fun set_component_state_entries(next_value) next_tree := next_value
   action()
 
-fun append_registered_click<s,e::E>(items : list<registered_click<s,e>>, item : registered_click<s,e>) : <div> list<registered_click<s,e>>
+fun append_registered_click<e::E>(items : list<registered_click<e>>, item : registered_click<e>) : <div> list<registered_click<e>>
   match items
     Nil -> [item]
     Cons(head, rest) -> Cons(head, append_registered_click(rest, item))
 
-fun append_registered_input<s,e::E>(items : list<registered_input<s,e>>, item : registered_input<s,e>) : <div> list<registered_input<s,e>>
+fun append_registered_input<e::E>(items : list<registered_input<e>>, item : registered_input<e>) : <div> list<registered_input<e>>
   match items
     Nil -> [item]
     Cons(head, rest) -> Cons(head, append_registered_input(rest, item))
 
-fun find_click_in_list<s,e::E>(items : list<registered_click<s,e>>, target_id : string) : <div> maybe<registered_click<s,e>>
+fun find_click_in_list<e::E>(items : list<registered_click<e>>, target_id : string) : <div> maybe<registered_click<e>>
   match items
     Nil -> Nothing
     Cons(item, rest) -> if registered_click/id(item) == target_id then Just(item) else find_click_in_list(rest, target_id)
 
-fun find_input_in_list<s,e::E>(items : list<registered_input<s,e>>, target_id : string) : <div> maybe<registered_input<s,e>>
+fun find_input_in_list<e::E>(items : list<registered_input<e>>, target_id : string) : <div> maybe<registered_input<e>>
   match items
     Nil -> Nothing
     Cons(item, rest) -> if registered_input/id(item) == target_id then Just(item) else find_input_in_list(rest, target_id)
@@ -239,8 +257,13 @@ fun use_named_state_pair(entry_slot : state_slot, fallback : a, ?state_codec : s
 
 fun with_hook_scope(scope_name : string, action : () -> <hook_scope|e> a) : <hook_scope|e> a
   push_hook_scope(scope_name)
+  var completed := False
+  with finally {
+    if not(completed) then mark_feature_aborted() else ()
+    pop_hook_scope()
+  }
   val result = action()
-  pop_hook_scope()
+  completed := True
   result
 
 fun component_at(scope_name : string, render : () -> <hook_scope|e> a) : <hook_scope|e> a
@@ -248,9 +271,12 @@ fun component_at(scope_name : string, render : () -> <hook_scope|e> a) : <hook_s
 
 fun with_feature_scope(group : string, key : string, action : () -> <hook_scope|e> a) : <hook_scope|e> a
   push_feature_scope(group, key)
+  var completed := False
+  with finally
+    if completed then finish_feature_scope() else abort_feature_scope()
+    pop_hook_scope()
   val result = action()
-  finish_feature_scope()
-  pop_hook_scope()
+  completed := True
   result
 
 // A feature root has absolute identity, so its state can survive layout moves,
@@ -310,6 +336,9 @@ fun local_named_effect_slot(name : string) : <hook_scope,div> state_slot
 // The component-state surface deliberately starts with `state`: it makes local
 // state stand out from regular values, while named arguments keep identity and
 // initialization visible at every call site.
+pub fun use_local<a>(name : string, initial : a, ?state_codec : state_codec<a>) : <hook_scope,local_state_read,div> (a, (a) -> <local_state_write,div> ())
+  use_named_state_pair(local_named_state_slot(name), initial)
+
 pub fun state<a>(name : string, initial : a, ?state_codec : state_codec<a>) : <hook_scope,local_state_read,div> a
   use_named_state(local_named_state_slot(name), state_codec, initial)
 
@@ -432,7 +461,7 @@ pub fun read_store_state<s,a>(tree : list<state_entry>, scope_name : string, spe
 pub fun state_effect(
   name : string,
   deps : list<string>,
-  action : () -> io ()
+  action : () -> <dom_fx,io> ()
 ) : <hook_scope,hook_effects,div> ()
   use_named_effect(local_named_effect_slot(name), deps, fn() (), action)
 
@@ -441,10 +470,70 @@ pub fun state_effect(
 pub fun state_resource(
   name : string,
   deps : list<string>,
-  cleanup : () -> io (),
-  action : () -> io ()
+  cleanup : () -> <dom_fx,io> (),
+  action : () -> <dom_fx,io> ()
 ) : <hook_scope,hook_effects,div> ()
   use_named_effect(local_named_effect_slot(name), deps, cleanup, action)
+
+// Declarative enter/exit presence lifecycle built on `use_local`,
+// `state_resource`, and cancellable `dom_fx` timers. Keeps the live DOM node
+// mounted during exit so CSS keyframes animate smoothly via `set-attr` patches
+// instead of imperative `cloneNode` snapshots.
+pub type presence_phase
+  Presence_closed
+  Presence_open
+  Presence_exiting
+
+pub struct presence_state(mounted : bool, phase : presence_phase)
+
+pub fun presence_class(phase : presence_phase) : string
+  match phase
+    Presence_open -> "anim-open"
+    Presence_exiting -> "anim-exiting"
+    Presence_closed -> "anim-closed"
+
+pub fun presence_is_exiting(phase : presence_phase) : bool
+  match phase
+    Presence_exiting -> True
+    _ -> False
+
+pub fun use_presence<e::E>(
+  open : bool,
+  duration_ms : int = 200,
+  on_exited : () -> react_event<e> () = fn() ()
+) : react<e> presence_state
+  val (stored, set_stored) = use_local("presence-phase", "")
+  val timer_key = current_hook_scope_name() ++ "/presence-timer"
+  val finish_listener = on_click("presence-finish-exit") {
+    set_stored("closed")
+    on_exited()
+  }
+  val finish_payload = listener/payload(finish_listener)
+  val next_phase =
+    if open then {
+      if stored != "open" then set_stored("open") else ()
+      Presence_open
+    } else if stored == "open" then {
+      set_stored("exiting")
+      Presence_exiting
+    } else if stored == "exiting" then
+      Presence_exiting
+    else
+      Presence_closed
+  val phase_tag = match next_phase
+    Presence_open -> "open"
+    Presence_exiting -> "exiting"
+    Presence_closed -> "closed"
+  state_resource(
+    name = "presence-timer",
+    deps = [phase_tag],
+    cleanup = fn() fx_cancel_timer(timer_key),
+    action = fn() {
+      if phase_tag == "exiting" then
+        fx_schedule_timer(timer_key, duration_ms, finish_payload)
+      else ()
+    })
+  Presence_state(mounted = match next_phase { Presence_closed -> False; _ -> True }, phase = next_phase)
 
 // Stable paths are exposed for runtime inspection and tests. Business reducers
 // do not use them to reach into a child component's store.
@@ -474,67 +563,27 @@ pub fun component_effect_path(group_name : string, key_name : string, name : str
 
 // Advanced integration hook: keeps a stable listener id while allowing callers
 // that bridge an external protocol to give the action a separate semantic name.
-// Normal component code should use `on_local_click` instead.
-pub fun on_scoped_click<s,e::E>(scope_base : string, listener_name : string, semantic_name : string, action : (s) -> <div|e> s) : <listener_registry<s,e>,div> listener
+// Normal component code should use `on_click` instead.
+pub fun on_scoped_click<e::E>(scope_base : string, listener_name : string, semantic_name : string, action : () -> react_event<e> ()) : <listener_registry<e>,div> listener
   register_listener(named_listener_slot(scope_base, Click_event, listener_name), Click_registration(semantic_name, action))
 
-pub fun on_local_click<s,e::E>(name : string, action : (s) -> <div|e> s) : <hook_scope,listener_registry<s,e>,div> listener
+// Unified owner-free event bindings. Domain updates, local state writes, and
+// action observations all flow through algebraic effects.
+pub fun on_click<e::E>(name : string, action : () -> react_event<e> ()) : <hook_scope,listener_registry<e>,div> listener
   register_listener(named_listener_slot(current_hook_scope_name(), Click_event, name), Click_registration(name, action))
 
-pub fun on_local_input<s,e::E>(name : string, action : (string, s) -> <div|e> s) : <hook_scope,listener_registry<s,e>,div> listener
+pub fun on_input<e::E>(name : string, action : (string) -> react_event<e> ()) : <hook_scope,listener_registry<e>,div> listener
   register_listener(named_listener_slot(current_hook_scope_name(), Input_event, name), Input_registration(name, action))
 
-pub fun on_local_enter<s,e::E>(name : string, action : (s) -> <div|e> s) : <hook_scope,listener_registry<s,e>,div> listener
+pub fun on_enter<e::E>(name : string, action : () -> react_event<e> ()) : <hook_scope,listener_registry<e>,div> listener
   register_listener(named_listener_slot(current_hook_scope_name(), Enter_event, name), Enter_registration(name, action))
 
-// Domain actions should stay visible at component call sites without repeating
-// the closure that only forwards an action and the current owner to a reducer.
-pub fun on_action_click<s,a,e::E>(name : string, action : a, dispatch : (a, s) -> <div|e> s) : <hook_scope,listener_registry<s,e>,div> listener
-  on_local_click(name, fn(owner) dispatch(action, owner))
-
-pub fun on_action_enter<s,a,e::E>(name : string, action : a, dispatch : (a, s) -> <div|e> s) : <hook_scope,listener_registry<s,e>,div> listener
-  on_local_enter(name, fn(owner) dispatch(action, owner))
-
-pub fun on_action_input<s,a,e::E>(name : string, action : (string) -> a, dispatch : (a, s) -> <div|e> s) : <hook_scope,listener_registry<s,e>,div> listener
-  on_local_input(name, fn(value, owner) dispatch(action(value), owner))
-
-// Build one local listener handler that sends a complete domain intent first,
-// then optionally advances the component store. Keeping this independent of a
-// DOM event lets click and Enter reuse the same transition without growing an
-// event-by-target helper family.
-pub fun action_store_transition<s,a,b,e::E>(
-  action : a,
-  dispatch : (a, s) -> <action_observation,local_state_write,div|e> s,
-  store_action : b,
-  store : store_dispatch<b>,
-  store_when : bool = True
-) : ((s) -> <action_observation,local_state_write,div|e> s)
-  fn(owner) {
-    val next = dispatch(action, owner)
-    if store_when then store(store_action) else ()
-    next
-  }
-
-// Common reducer-backed controls only emit a typed component action and leave
-// the owner unchanged. These helpers keep that event plumbing out of views.
-pub fun on_store_click<s,a,e::E>(name : string, action : a, dispatch : store_dispatch<a>) : <hook_scope,listener_registry<s,<action_observation,local_state_write|e>>,div> listener
-  on_local_click(name, fn(owner) {
-    dispatch(action)
-    owner
-  })
-
-pub fun on_store_input<s,a,e::E>(name : string, action : (string) -> a, dispatch : store_dispatch<a>) : <hook_scope,listener_registry<s,<action_observation,local_state_write|e>>,div> listener
-  on_local_input(name, fn(value, owner) {
-    dispatch(action(value))
-    owner
-  })
-
-fun replace_registered_click<s,e::E>(items : list<registered_click<s,e>>, next_item : registered_click<s,e>) : <div> list<registered_click<s,e>>
+fun replace_registered_click<e::E>(items : list<registered_click<e>>, next_item : registered_click<e>) : <div> list<registered_click<e>>
   match items
     Nil -> [next_item]
     Cons(item, rest) -> if registered_click/id(item) == registered_click/id(next_item) then Cons(next_item, rest) else Cons(item, replace_registered_click(rest, next_item))
 
-fun replace_registered_input<s,e::E>(items : list<registered_input<s,e>>, next_item : registered_input<s,e>) : <div> list<registered_input<s,e>>
+fun replace_registered_input<e::E>(items : list<registered_input<e>>, next_item : registered_input<e>) : <div> list<registered_input<e>>
   match items
     Nil -> [next_item]
     Cons(item, rest) -> if registered_input/id(item) == registered_input/id(next_item) then Cons(next_item, rest) else Cons(item, replace_registered_input(rest, next_item))
@@ -545,7 +594,7 @@ fun duplicate_listener_warning(handler_id : string, semantic_name : string) : st
 fun semantic_drift_warning(handler_id : string, previous_semantic : string, next_semantic : string) : string
   "Listener semantic drift for `" ++ handler_id ++ "`: `" ++ previous_semantic ++ "` -> `" ++ next_semantic ++ "`. Consider using a new named listener or splitting the conditional branch."
 
-pub fun run_event_registry<s,e::E,a>(action : () -> <listener_registry<s,e>,div> a) : <div> (a, event_registry<s,e>)
+pub fun run_event_registry<e::E,a>(action : () -> <listener_registry<e>,div> a) : <div> (a, event_registry<e>)
   var registered_clicks := Nil
   var registered_inputs := Nil
   var registry_warnings := Nil
@@ -592,33 +641,30 @@ pub fun run_event_registry<s,e::E,a>(action : () -> <listener_registry<s,e>,div>
   }
   action()
 
-fun run_stateful_component_with_tree<s,e::E,a>(
-  owner : s,
+fun run_stateful_component_with_tree<e::E,a>(
   tree : list<state_entry>,
-  render : (s) -> <local_state_read,local_state_write,hook_effects,hook_scope,hook_state,listener_registry<s,e>,div> a
-) : <div> (s, list<state_entry>, a, list<scheduled_effect>, event_registry<s,e>)
-  val ((result, next_tree, pending_effects), handlers) = run_event_registry(fn() run_local_state(tree, fn() render(owner)))
-  (owner, next_tree, result, pending_effects, handlers)
+  render : () -> <local_state_read,local_state_write,hook_effects,hook_scope,hook_state,listener_registry<e>,div> a
+) : <div> (list<state_entry>, a, list<scheduled_effect>, event_registry<e>)
+  val ((result, next_tree, pending_effects), handlers) = run_event_registry(fn() run_local_state(tree, render))
+  (next_tree, result, pending_effects, handlers)
 
-pub fun run_stateful_component<s,e::E,a>(
-  owner : s,
-  render : (s) -> <local_state_read,local_state_write,hook_effects,hook_scope,hook_state,listener_registry<s,e>,div> a
-) : <component_runtime,div> (s, a, list<scheduled_effect>, event_registry<s,e>)
-  val (current_owner, next_tree, result, pending_effects, handlers) = run_stateful_component_with_tree(owner, current_component_state_entries(), render)
+pub fun run_stateful_component<e::E,a>(
+  render : () -> <local_state_read,local_state_write,hook_effects,hook_scope,hook_state,listener_registry<e>,div> a
+) : <component_runtime,div> (a, list<scheduled_effect>, event_registry<e>)
+  val (next_tree, result, pending_effects, handlers) = run_stateful_component_with_tree(current_component_state_entries(), render)
   replace_component_state_entries(next_tree)
-  (current_owner, result, pending_effects, handlers)
+  (result, pending_effects, handlers)
 
 // App integration normally needs one stable root scope around a stateful
 // component. Callers label identity and render so the boundary stays
 // self-describing instead of exposing nested runtime plumbing.
-pub fun run_component<s,e::E,a>(
-  owner : s,
+pub fun run_component<e::E,a>(
   group : string,
   key : string,
-  render : (s) -> <local_state_read,local_state_write,hook_effects,hook_scope,hook_state,listener_registry<s,e>,div> a
-) : <component_runtime,div> (s, a, list<scheduled_effect>, event_registry<s,e>)
-  run_stateful_component(owner) fn(current)
-    feature_root(group, key) { render(current) }
+  render : () -> <local_state_read,local_state_write,hook_effects,hook_scope,hook_state,listener_registry<e>,div> a
+) : <component_runtime,div> (a, list<scheduled_effect>, event_registry<e>)
+  run_stateful_component() fn()
+    feature_root(group, key) { render() }
 
 pub fun read_local_state(tree : list<state_entry>, action : () -> <local_state_read,div|e> a) : <div|e> a
   with fun use_named_state(entry_slot, codec, fallback) state_value(tree, entry_slot, fallback, codec)
@@ -816,6 +862,7 @@ pub fun run_local_state(tree : list<state_entry>, action : () -> <local_state_re
   var current_feature_key := ""
   var current_feature_scope := ""
   var visited_component_scopes : list<string> := Nil
+  var current_feature_aborted := False
   var next_state_hook_index := 0
   var next_effect_hook_index := 0
   with return(result) (result, next_tree, append_scheduled_effects(pending_effects, removed_effects(tree, next_tree)))
@@ -869,12 +916,13 @@ pub fun run_local_state(tree : list<state_entry>, action : () -> <local_state_re
         next_effect_hook_index,
         current_feature_group,
         current_feature_key), hook_stack)
-      feature_visit_stack := Cons(Feature_visit_frame(current_feature_scope, visited_component_scopes), feature_visit_stack)
+      feature_visit_stack := Cons(Feature_visit_frame(current_feature_scope, visited_component_scopes, current_feature_aborted), feature_visit_stack)
       current_hook_scope := component_local_path(group_name, key_name)
       current_feature_group := group_name
       current_feature_key := key_name
       current_feature_scope := current_hook_scope
       visited_component_scopes := Nil
+      current_feature_aborted := False
       next_state_hook_index := 0
       next_effect_hook_index := 0
     }
@@ -886,20 +934,43 @@ pub fun run_local_state(tree : list<state_entry>, action : () -> <local_state_re
         next_tree := assoc_entry(next_tree, component_scope_entry(current_feature_scope, scope_name))
       }
     }
+    fun mark_feature_aborted() {
+      if current_feature_scope != "" then current_feature_aborted := True else ()
+    }
     fun finish_feature_scope() {
-      if current_feature_scope == "" then ()
+      if current_feature_scope == "" || current_feature_aborted then ()
       else next_tree := sweep_feature_components(next_tree, current_feature_scope, visited_component_scopes)
       match feature_visit_stack
         Nil -> {
           current_feature_scope := ""
           visited_component_scopes := Nil
+          current_feature_aborted := False
         }
         Cons(frame, rest) -> {
           feature_visit_stack := rest
           match frame
-            Feature_visit_frame(root_scope, visited_scopes) -> {
+            Feature_visit_frame(root_scope, visited_scopes, was_aborted) -> {
               current_feature_scope := root_scope
               visited_component_scopes := visited_scopes
+              current_feature_aborted := was_aborted
+            }
+        }
+    }
+    fun abort_feature_scope() {
+      match feature_visit_stack
+        Nil -> {
+          current_feature_scope := ""
+          visited_component_scopes := Nil
+          current_feature_aborted := False
+        }
+        Cons(frame, rest) -> {
+          feature_visit_stack := rest
+          match frame
+            Feature_visit_frame(root_scope, visited_scopes, was_aborted : bool) -> {
+              current_feature_scope := root_scope
+              visited_component_scopes := visited_scopes
+              val prev_aborted : bool = current_feature_aborted
+              current_feature_aborted := (if was_aborted then True else prev_aborted)
             }
         }
     }

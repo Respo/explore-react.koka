@@ -175,19 +175,29 @@ fun bridge_transition_banner(requested_case : string, visible_case : string) : v
   ], class = "bridge-transition-banner")
 
 fun bridge_detail_node(case_item : bridge_case, detail_status : string) : <div> vnode
-  if detail_status == "ready" then
+  suspense_with(
+    fn(req) render_bridge_fallback(
+      "bridge-detail-fallback",
+      title = "Nested fallback (" ++ req.resource_kind ++ ")",
+      note = req.label,
+      class_name = "bridge-detail-fallback")) {
+    val lines = await_resource(
+      kind = "detail",
+      key = bridge_case/name(case_item),
+      label = "Outer shell is visible; nested diagnostic trace suspended via `ctl suspend`.",
+      ready = detail_status == "ready",
+      value = bridge_case/detail_lines(case_item))
     div([
       strong(bridge_case/detail_title(case_item), class = "section-title"),
-      p("Nested boundary resolved after the outer shell became visible.", class = "case-detail"),
-      ul(map-indexed(bridge_case/detail_lines(case_item), fn(index, line) li_text(line, key = "bridge-detail-" ++ index.show, class = "activity-item")), class = "activity-list"),
+      p("Nested `suspense_with` boundary resolved after the outer shell became visible.", class = "case-detail"),
+      ul(map-indexed(lines, fn(index, line) li_text(line, key = "bridge-detail-" ++ index.show, class = "activity-item")), class = "activity-list"),
     ], class = "bridge-detail-card")
-  else
-    render_bridge_fallback("bridge-detail-fallback", title = "Nested fallback", note = "Shell is visible, but the diagnostic trace is still suspended through the browser callback bridge.", class_name = "bridge-detail-fallback")
+  }
 
 fun bridge_shell_node(case_item : bridge_case, requested_case : string, visible_case : string, shell_status : string, detail_status : string) : <div> vnode
   val is_refreshing = shell_status == "refreshing"
   val shell_class = if is_refreshing then "bridge-shell-card bridge-shell-refreshing" else "bridge-shell-card"
-  val status_text = if is_refreshing then "showing stale shell while requesting `" ++ requested_case ++ "`" else "outer boundary resolved"
+  val status_text = if is_refreshing then "transition kept stale shell while requesting `" ++ requested_case ++ "`" else "outer boundary resolved"
   val body_children = if is_refreshing then
     [
       div([
@@ -221,14 +231,30 @@ fun bridge_shell_node(case_item : bridge_case, requested_case : string, visible_
 
 pub fun render_bridge_stage(selected_case : maybe<bridge_case>, requested_note : string, requested_case : string, visible_case : string, shell_status : string, detail_status : string) : <div> vnode
   match selected_case
-    Just(case_item) -> if visible_case == "" && shell_status != "ready" then
-      render_bridge_fallback("bridge-shell-fallback", title = "Outer fallback", note = requested_note, class_name = "bridge-shell-fallback")
-    else
-      bridge_shell_node(case_item, requested_case, visible_case, shell_status, detail_status)
     Nothing -> div([
-      strong("Suspense-like bridge demo", class = "section-title"),
-      p("Select a case to trigger a browser callback that resolves the shell and nested diagnostics in two stages.", class = "case-detail"),
+      strong("Algebraic Suspense bridge demo", class = "section-title"),
+      p("Select a case to trigger real `ctl suspend` unwinding for the outer shell and nested diagnostics.", class = "case-detail"),
     ], class = "bridge-empty")
+    Just(case_item) -> {
+      val stale_shell =
+        if visible_case == "" then Nothing
+        else Just(bridge_shell_node(case_item, requested_case, visible_case, shell_status, detail_status))
+      transition_suspense(
+        stale_shell,
+        fn(req) render_bridge_fallback(
+          "bridge-shell-fallback",
+          title = "Outer fallback (" ++ req.resource_kind ++ ")",
+          note = req.label,
+          class_name = "bridge-shell-fallback")) {
+        val ready_shell = await_resource(
+          kind = "shell",
+          key = requested_case,
+          label = requested_note,
+          ready = shell_status == "ready",
+          value = case_item)
+        bridge_shell_node(ready_shell, requested_case, visible_case, shell_status, detail_status)
+      }
+    }
 
 pub fun render_bridge_panel<e::E>(demo : suspense_bridge_demo, summary : (string, string) -> vnode, on_select : string -> <div|e> listener) : <div|e> vnode
   val requested_case = demo.requested_case

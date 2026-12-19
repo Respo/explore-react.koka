@@ -66,52 +66,52 @@ fun find_listener_payload_by_kind(listeners : list<listener>, target : dom_event
         (Enter_event, Enter_event) -> listener/payload(item)
         _ -> find_listener_payload_by_kind(rest, target)
 
-fun find_click_in_list<s,e::E>(items : list<registered_click<s,e>>, target_id : string) : <div> maybe<registered_click<s,e>>
+fun find_click_in_list<e::E>(items : list<registered_click<e>>, target_id : string) : <div> maybe<registered_click<e>>
   match items
     Nil -> Nothing
     Cons(item, rest) -> if registered_click/id(item) == target_id then Just(item) else find_click_in_list(rest, target_id)
 
-pub fun find_registered_click<s,e::E>(registry : event_registry<s,e>, target_id : string) : <div> maybe<registered_click<s,e>>
+pub fun find_registered_click<e::E>(registry : event_registry<e>, target_id : string) : <div> maybe<registered_click<e>>
   find_click_in_list(event_registry/clicks(registry), target_id)
 
-fun find_click_by_semantic_in_list<s,e::E>(items : list<registered_click<s,e>>, semantic : string) : <div> maybe<registered_click<s,e>>
+fun find_click_by_semantic_in_list<e::E>(items : list<registered_click<e>>, semantic : string) : <div> maybe<registered_click<e>>
   match items
     Nil -> Nothing
     Cons(item, rest) ->
       if registered_click/semantic_name(item) == semantic then Just(item)
       else find_click_by_semantic_in_list(rest, semantic)
 
-pub fun find_registered_click_by_semantic<s,e::E>(registry : event_registry<s,e>, semantic : string) : <div> maybe<registered_click<s,e>>
+pub fun find_registered_click_by_semantic<e::E>(registry : event_registry<e>, semantic : string) : <div> maybe<registered_click<e>>
   find_click_by_semantic_in_list(event_registry/clicks(registry), semantic)
 
-fun find_input_in_list<s,e::E>(items : list<registered_input<s,e>>, target_id : string) : <div> maybe<registered_input<s,e>>
+fun find_input_in_list<e::E>(items : list<registered_input<e>>, target_id : string) : <div> maybe<registered_input<e>>
   match items
     Nil -> Nothing
     Cons(item, rest) -> if registered_input/id(item) == target_id then Just(item) else find_input_in_list(rest, target_id)
 
-pub fun find_registered_input<s,e::E>(registry : event_registry<s,e>, target_id : string) : <div> maybe<registered_input<s,e>>
+pub fun find_registered_input<e::E>(registry : event_registry<e>, target_id : string) : <div> maybe<registered_input<e>>
   find_input_in_list(event_registry/inputs(registry), target_id)
 
-fun find_input_by_semantic_in_list<s,e::E>(items : list<registered_input<s,e>>, semantic : string) : <div> maybe<registered_input<s,e>>
+fun find_input_by_semantic_in_list<e::E>(items : list<registered_input<e>>, semantic : string) : <div> maybe<registered_input<e>>
   match items
     Nil -> Nothing
     Cons(item, rest) ->
       if registered_input/semantic_name(item) == semantic then Just(item)
       else find_input_by_semantic_in_list(rest, semantic)
 
-pub fun find_registered_input_by_semantic<s,e::E>(registry : event_registry<s,e>, semantic : string) : <div> maybe<registered_input<s,e>>
+pub fun find_registered_input_by_semantic<e::E>(registry : event_registry<e>, semantic : string) : <div> maybe<registered_input<e>>
   find_input_by_semantic_in_list(event_registry/inputs(registry), semantic)
 
-pub fun count_registered_clicks<s,e::E>(registry : event_registry<s,e>) : <div> int
+pub fun count_registered_clicks<e::E>(registry : event_registry<e>) : <div> int
   event_registry/clicks(registry).length
 
-pub fun count_registered_inputs<s,e::E>(registry : event_registry<s,e>) : <div> int
+pub fun count_registered_inputs<e::E>(registry : event_registry<e>) : <div> int
   event_registry/inputs(registry).length
 
 fun semantic_drift_warning(handler_id : string, previous_semantic : string, next_semantic : string) : string
   "Listener semantic drift for `" ++ handler_id ++ "`: `" ++ previous_semantic ++ "` -> `" ++ next_semantic ++ "`. Consider using a new named listener or splitting the conditional branch."
 
-fun compare_click_semantics<s,e::E>(previous : list<registered_click<s,e>>, next : list<registered_click<s,e>>) : <div> list<string>
+fun compare_click_semantics<e::E>(previous : list<registered_click<e>>, next : list<registered_click<e>>) : <div> list<string>
   match next
     Nil -> Nil
     Cons(item, rest) ->
@@ -120,7 +120,7 @@ fun compare_click_semantics<s,e::E>(previous : list<registered_click<s,e>>, next
         Just(found) -> if registered_click/semantic_name(found) == registered_click/semantic_name(item) then tail else Cons(semantic_drift_warning(registered_click/id(item), registered_click/semantic_name(found), registered_click/semantic_name(item)), tail)
         Nothing -> tail
 
-fun compare_input_semantics<s,e::E>(previous : list<registered_input<s,e>>, next : list<registered_input<s,e>>) : <div> list<string>
+fun compare_input_semantics<e::E>(previous : list<registered_input<e>>, next : list<registered_input<e>>) : <div> list<string>
   match next
     Nil -> Nil
     Cons(item, rest) ->
@@ -129,7 +129,7 @@ fun compare_input_semantics<s,e::E>(previous : list<registered_input<s,e>>, next
         Just(found) -> if registered_input/semantic_name(found) == registered_input/semantic_name(item) then tail else Cons(semantic_drift_warning(registered_input/id(item), registered_input/semantic_name(found), registered_input/semantic_name(item)), tail)
         Nothing -> tail
 
-pub fun event_registry_semantic_warnings<s,e::E>(previous : event_registry<s,e>, next : event_registry<s,e>) : <div> list<string>
+pub fun event_registry_semantic_warnings<e::E>(previous : event_registry<e>, next : event_registry<e>) : <div> list<string>
   compare_click_semantics(event_registry/clicks(previous), event_registry/clicks(next)) ++ compare_input_semantics(event_registry/inputs(previous), event_registry/inputs(next))
 
 pub fun count_entries(tree : list<state_entry>) : <div> int

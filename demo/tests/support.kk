@@ -13,6 +13,7 @@ import library/bridge
 import library/route
 import library/search
 import explore/react/action
+import explore/react/boundary
 import explore/react/core
 import explore/react/state
 import explore/react/runtime
@@ -52,73 +53,71 @@ pub fun first_text(items : list<string>) : string
     Nil -> "<none>"
 
 pub fun with_test_browser_host<a,e>(confirm_result : bool, stamp : string, action : () -> <browser_host|e> a) : e a
+  with fun confirm_action(_message) confirm_result
+  with fun audit(_message) ()
+  with val current_operator = "test-operator"
+  with fun now_label() stamp
+  with fun wait_ms(_delay) ()
   with handler
-    fun confirm_action(_message) confirm_result
-    fun audit(_message) ()
-    val current_operator = "test-operator"
     fun fetch_lab_snapshot() mock_lab_snapshot()
-    fun now_label() stamp
     fun post_lab_reply(_incident_id, message) message
-    fun wait_ms(_delay) ()
   action()
 
-pub fun with_test_browser<a,e>(confirm_result : bool, stamp : string, action : () -> <browser_host,request_bridge_resource|e> a) : e a
+pub fun with_test_browser<a,e>(confirm_result : bool, stamp : string, action : () -> <browser_host,request_bridge_resource,coroutine_host|e> a) : e a
   with fun request_bridge_resource(_payload, _delay) ()
+  with handler
+    fun launch_dialog_flow(_flow) ()
+    fun respond_dialog_confirm(_accepted) ()
+    fun respond_dialog_prompt(_answer) ()
+    fun dismiss_dialog_flow() ()
+    fun launch_async_task(_channel, _flow) ()
   with_test_browser_host(confirm_result, stamp, action)
 
-pub fun capture_waits(action : () -> <browser_host|e> string) : e (string, list<int>)
+pub fun capture_waits(action : () -> <timer|e> string) : e (string, list<int>)
   var waits := Nil
   with return(result) (result, waits)
-  with handler
-    fun confirm_action(_message) False
-    fun audit(_message) ()
-    val current_operator = "test-operator"
-    fun fetch_lab_snapshot() mock_lab_snapshot()
-    fun now_label() "T+0"
-    fun post_lab_reply(_incident_id, message) message
-    fun wait_ms(delay) waits := Cons(delay, waits)
+  with fun wait_ms(delay) waits := Cons(delay, waits)
   action()
 
 pub fun capture_workflow<a,e>(action : () -> <action_observation,browser_host|e> a) : e (a, list<int>, list<string>)
   var waits := Nil
   var audits := Nil
   with return(result) (result, waits, audits)
+  with fun confirm_action(_message) False
+  with fun audit(message) audits := Cons(message, audits)
+  with val current_operator = "test-operator"
+  with fun wait_ms(delay) waits := Cons(delay, waits)
+  with fun now_label() "T+120"
   with handler
-    fun confirm_action(_message) False
-    fun audit(message) audits := Cons(message, audits)
-    val current_operator = "test-operator"
-    fun wait_ms(delay) waits := Cons(delay, waits)
     fun fetch_lab_snapshot() mock_lab_snapshot()
     fun post_lab_reply(incident_id, message) mock_lab_reply(incident_id, message)
-    fun now_label() "T+120"
   with fun observe_action(_envelope) ()
   action()
 
-pub fun capture_audits(action : () -> <browser_host|e> model) : e (model, list<string>)
+pub fun capture_audits(action : () -> <audit_log|e> model) : e (model, list<string>)
   var audits := Nil
   with return(result) (result, audits)
-  with handler
-    fun confirm_action(_message) False
-    fun audit(message) audits := Cons(message, audits)
-    val current_operator = "test-operator"
-    fun wait_ms(_delay) ()
-    fun fetch_lab_snapshot() mock_lab_snapshot()
-    fun post_lab_reply(_incident_id, message) message
-    fun now_label() "T+0"
+  with fun audit(message) audits := Cons(message, audits)
   action()
 
-pub fun capture_bridge<a,e>(action : () -> <action_observation,browser_host,request_bridge_resource|e> a) : e (a, list<string>, list<string>)
+pub fun capture_bridge<a,e>(action : () -> <action_observation,browser_host,request_bridge_resource,coroutine_host|e> a) : e (a, list<string>, list<string>)
   var requests := Nil
   var audits := Nil
   with return(result) (result, requests, audits)
+  with fun confirm_action(_message) False
+  with fun audit(message) audits := Cons(message, audits)
+  with val current_operator = "test-operator"
+  with fun wait_ms(_delay) ()
+  with fun now_label() "T+120"
   with handler
-    fun confirm_action(_message) False
-    fun audit(message) audits := Cons(message, audits)
-    val current_operator = "test-operator"
-    fun wait_ms(_delay) ()
     fun fetch_lab_snapshot() mock_lab_snapshot()
     fun post_lab_reply(incident_id, message) mock_lab_reply(incident_id, message)
-    fun now_label() "T+120"
+  with handler
+    fun launch_dialog_flow(_flow) ()
+    fun respond_dialog_confirm(_accepted) ()
+    fun respond_dialog_prompt(_answer) ()
+    fun dismiss_dialog_flow() ()
+    fun launch_async_task(_channel, _flow) ()
   with fun request_bridge_resource(payload, delay) requests := Cons(payload ++ "@" ++ delay.show, requests)
   with fun observe_action(_envelope) ()
   action()
@@ -126,7 +125,7 @@ pub fun capture_bridge<a,e>(action : () -> <action_observation,browser_host,requ
 pub fun bridge_base_model() : model
   initial_model()(route_name = normalize_route("lab"))
 
-pub fun bridge_click(owner : model, payload : string) : <action_observation,browser_host,request_bridge_resource,div> model
+pub fun bridge_click(owner : model, payload : string) : <action_observation,lab_action_effect,div> model
   val (next, _runtime_tree) = run_local_action(Nil, fn() {
     match route_lab_click(payload, owner)
       Just(result) -> result
@@ -187,7 +186,7 @@ pub fun capture_search_auto(owner : model, query : string, auto_request_id : int
 pub fun dialog_base_model() : model
   initial_model()(route_name = normalize_route("effects"))
 
-pub fun dialog_click(owner : model, payload : string) : <browser_host,div> model
+pub fun dialog_click(owner : model, payload : string) : <audit_log,div> model
   match handle_dialog_click(payload, owner)
     Just(result) -> result
     Nothing -> owner
@@ -260,30 +259,29 @@ pub struct component_harness
   owner : model
   tree : vnode
   effects : list<scheduled_effect>
-  registry : event_registry<model, browser_event_effect>
+  registry : event_registry<app_event_effect>
   runtime_tree : list<state_entry>
 
 pub fun todo_harness_render(frame : runtime_frame) : <div> component_harness
-  val (next_frame, tree, effects, registry) = run_runtime_render(frame, fn(owner) run_stateful_component(owner, fn(current) todo_panel(todo_panel_state_of(current))))
+  val (next_frame, tree, effects, registry) = run_runtime_render(frame, fn(owner) run_stateful_component(fn() portal_host { todo_panel(todo_panel_state_of(owner)) }))
   Component_harness(runtime_frame/owner(next_frame), tree, effects, registry, runtime_frame/runtime_tree(next_frame))
 
 pub fun todo_harness(owner : model) : <div> component_harness
   todo_harness_render(current_runtime_frame(owner, Nil))
 
-fun run_harness_action<e>(h : component_harness, action : (model) -> <action_observation,local_state_read,local_state_write,div|e> model) : <div|e> runtime_frame
+fun run_harness_action<e>(h : component_harness, action : () -> <action_observation,app_store,local_state_read,local_state_write,div|e> ()) : <div|e> runtime_frame
   run_runtime_action(current_runtime_frame(h.owner, h.runtime_tree), action)
 
 // Fire a locally-registered click by semantic name; re-render via render_fn.
-// The caller must have browser_event_effect in scope (same as capture_bridge tests).
 pub fun harness_fire_named_click(
   h : component_harness,
   semantic_name : string,
   render_fn : (runtime_frame) -> <div> component_harness
-) : <bridge_demo_effect,div> component_harness
+) : <browser_host,request_bridge_resource,coroutine_host,div> component_harness
   match find_registered_click_by_semantic(h.registry, semantic_name)
     Nothing -> h
     Just(found) -> {
-      val next = run_harness_action(h, fn(current_owner) run_registered_click(found, current_owner))
+      val next = run_harness_action(h, fn() run_registered_click(found))
       render_fn(next)
     }
 
@@ -293,11 +291,11 @@ pub fun harness_fire_named_input(
   semantic_name : string,
   value : string,
   render_fn : (runtime_frame) -> <div> component_harness
-) : <bridge_demo_effect,div> component_harness
+) : <browser_host,request_bridge_resource,coroutine_host,div> component_harness
   match find_registered_input_by_semantic(h.registry, semantic_name)
     Nothing -> h
     Just(found) -> {
-      val next = run_harness_action(h, fn(current_owner) run_registered_input(found, value, current_owner))
+      val next = run_harness_action(h, fn() run_registered_input(found, value))
       render_fn(next)
     }
 
@@ -306,24 +304,23 @@ pub fun harness_fire_input_channel(
   channel : string,
   value : string,
   render_fn : (runtime_frame) -> <div> component_harness
-) : <bridge_demo_effect,div> component_harness
+) : <browser_host,request_bridge_resource,coroutine_host,div> component_harness
   match find_registered_input(h.registry, channel)
     Nothing -> h
     Just(found) -> {
-      val next = run_harness_action(h, fn(current_owner) run_registered_input(found, value, current_owner))
+      val next = run_harness_action(h, fn() run_registered_input(found, value))
       render_fn(next)
     }
 
 // Fire a click using the exact payload string (the value in data-k-click).
-// Looks in the registry first; no-ops if not found (global dispatch is out of scope here).
 pub fun harness_fire_click_payload(
   h : component_harness,
   payload : string,
   render_fn : (runtime_frame) -> <div> component_harness
-) : <bridge_demo_effect,div> component_harness
+) : <browser_host,request_bridge_resource,coroutine_host,div> component_harness
   match find_registered_click(h.registry, payload)
     Just(found) -> {
-      val next = run_harness_action(h, fn(current_owner) run_registered_click(found, current_owner))
+      val next = run_harness_action(h, fn() run_registered_click(found))
       render_fn(next)
     }
     Nothing -> h
@@ -332,10 +329,10 @@ pub fun harness_fire_click_payload(
 pub fun todo_harness_click_payload(
   h : component_harness,
   payload : string
-) : <bridge_demo_effect,div> component_harness
+) : <browser_host,request_bridge_resource,coroutine_host,div> component_harness
   match find_registered_click(h.registry, payload)
     Just(found) -> {
-      val next = run_harness_action(h, fn(current_owner) run_registered_click(found, current_owner))
+      val next = run_harness_action(h, fn() run_registered_click(found))
       todo_harness_render(next)
     }
     Nothing -> h

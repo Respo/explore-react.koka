@@ -19,21 +19,18 @@ pub val disclosure_store : store_spec<bool,disclosure_action> = snapshot_store(
   action_codec = disclosure_action_codec,
   reduce = fn(open, _action) not(open))
 
-pub alias disclosure_event_effect = <action_observation,local_state_read,local_state_write>
-pub alias disclosure_view = component_effect<(),disclosure_event_effect>
-
-pub fun disclosure_panel(key : string = "panel") : disclosure_view vnode
+// Completely owner-free: this exact component runs standalone in Node AND
+// embeds directly inside the full browser showcase app with zero adapters.
+pub fun disclosure_panel<e::E>(key : string = "panel") : react<e> vnode
   feature_root("first-component", key) {
     val (open, dispatch) = use_store(disclosure_store, initial = False)
     section([
-      h2("A first Respo component"),
-      p(if open then "State: open" else "State: closed"),
+      h2("A first Respo component", class = "ui-card-title"),
+      p(if open then "State: open" else "State: closed", class = "demo-box-desc"),
       button(
         if open then "Hide answer" else "Show answer",
-        click = on_store_click(
-          "toggle-disclosure",
-          action = Toggle_disclosure,
-          dispatch = dispatch)),
-      if open then p("This answer is rendered from typed component state.") else span(""),
+        class = "ui-btn ui-btn-primary",
+        click = on_click("toggle-disclosure") { dispatch(Toggle_disclosure) }),
+      if open then p("This answer is rendered from typed component state.", class = "ui-note-callout") else empty(),
     ], key = feature_key(), class = "first-component")
   }

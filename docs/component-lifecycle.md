@@ -100,4 +100,13 @@ Snapshot 仍然只是临时 UI 状态的 best-effort 恢复机制，不替代 do
 - Todo/Lab 多实例 feature 的 state 和 listener identity 继续隔离；
 - HMR 与 `localStorage` 恢复链路继续保留 persistent feature state。
 
+## `ctl` 中断与 Portal 隔离
+
+当子树通过 `ctl suspend` 或 `ctl fail_render` 非局部中断时：
+
+- `with_hook_scope` 在 `with finally` 中弹出 hook scope；若当前组件未正常完成，同时调用 `mark_feature_aborted()` 标记外层 feature 本次渲染已发生局部中断，避免即使中断被 feature 内部的 `suspense` / `error_boundary` 捕获、外层 `feature_root` 正常结束时仍误扫未访问子组件的状态。
+- 若中断直接逃逸 `feature_root`，`with_feature_scope` 在 `with finally` 中调用 `abort_feature_scope()` 安全回退整个 feature frame 并向上传播中断标记。
+
+对于弹层，`isolate_portals { ... }` 会在边界内缓冲所有 `emit_portal`，仅在渲染正常完成时转发给外层 `portal_host`；若途中触发 `ctl` 中断，已缓冲的 portal 会自动丢弃，避免出现残留 ghost modal。
+
 effect metadata 被删除时，runtime 会调度对应 live resource cleanup。依赖变化、ordinary child unmount、feature reset 与 HMR dispose 的完整顺序见 [effect lifecycle](effect-lifecycle.md)。

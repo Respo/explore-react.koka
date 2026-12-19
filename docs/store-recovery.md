@@ -8,6 +8,16 @@ val (state, dispatch) = use_store(spec, initial = initial_state)
 
 恢复策略只在 store 定义处选择。业务 view 不读取 snapshot、action log、scope 或 runtime tree。
 
+## 轻量 UI 状态：`use_local`
+
+对于开关、tab 选中态、筛选词、草稿等不需要独立 action codec 或 observation 的局部 UI 状态，可以直接使用 `use_local`：
+
+```koka
+val (open, set_open) = use_local("open", False)
+```
+
+框架内置了 `bool`、`int`、`string` 的 `state_codec`，状态会自动写入同一份 HMR snapshot。需要可观测 typed action、版本迁移或有界 session replay 时，继续使用下面的 `snapshot_store(...)` / `replay_store(...)`。
+
 ## 两种恢复方式
 
 | 构造器 | 持久内容 | 适用状态 | 组件作者需要提供 |

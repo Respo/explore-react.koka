@@ -1,0 +1,185 @@
+module explore/react/workflow
+
+// Resumable one-shot `ctl` workflows for interactive UI coroutines and
+// structured async pipelines with deterministic `with finally` cancellation.
+//
+// Unlike `suspense` and `render_error` in `boundary.kk` (which abort a render
+// subtree without resuming), `user_dialog` and `async_task` suspend into
+// explicit trampoline steps (`dialog_step` / `async_step`) and resume directly
+// at the suspension point when the user responds or an async timer/fetch lands.
+
+// ============================================================================
+// 1. Interactive Dialog Coroutine (`user_dialog`)
+// ============================================================================
+
+pub struct confirm_request
+  title : string
+  message : string
+  confirm_label : string = "Confirm"
+  cancel_label : string = "Cancel"
+
+pub struct prompt_request
+  title : string
+  message : string
+  default_value : string = ""
+  placeholder : string = ""
+  confirm_label : string = "Submit"
+  cancel_label : string = "Cancel"
+
+pub effect user_dialog
+  ctl ask_confirm(request : confirm_request) : bool
+  ctl ask_prompt(request : prompt_request) : maybe<string>
+
+pub type dialog_step<a,e::E>
+  Dialog_done(value : a)
+  Dialog_await_confirm(request : confirm_request, resume_with : (bool) -> e dialog_step<a,e>)
+  Dialog_await_prompt(request : prompt_request, resume_with : (maybe<string>) -> e dialog_step<a,e>)
+
+pub fun start_dialog_flow<a,e::E>(action : () -> <user_dialog|e> a) : e dialog_step<a,e>
+  with handler
+    return(x) Dialog_done(x)
+    ctl ask_confirm(req) Dialog_await_confirm(req, fn(answer) resume(answer))
+    ctl ask_prompt(req) Dialog_await_prompt(req, fn(answer) resume(answer))
+  action()
+
+pub fun dialog_step_is_active<a,e::E>(step : dialog_step<a,e>) : bool
+  match step
+    Dialog_done(_) -> False
+    _ -> True
+
+pub fun resume_dialog_confirm<a,e::E>(step : dialog_step<a,e>, accepted : bool) : e dialog_step<a,e>
+  match step
+    Dialog_await_confirm(_, k) -> k(accepted)
+    other -> other
+
+pub fun resume_dialog_prompt<a,e::E>(step : dialog_step<a,e>, answer : maybe<string>) : e dialog_step<a,e>
+  match step
+    Dialog_await_prompt(_, k) -> k(answer)
+    other -> other
+
+pub fun dismiss_dialog_step<a,e::E>(step : dialog_step<a,e>) : e dialog_step<a,e>
+  match step
+    Dialog_await_confirm(_, k) -> k(False)
+    Dialog_await_prompt(_, k) -> k(Nothing)
+    other -> other
+
+// Synchronous scripted handler for testing multi-step interactive flows
+// without mounting any UI or modal state machine.
+pub fun with_scripted_dialog<a,e::E>(
+  confirms : list<bool>,
+  prompts : list<maybe<string>>,
+  action : () -> <user_dialog|e> a
+) : e a
+  var c_queue := confirms
+  var p_queue := prompts
+  with handler
+    ctl ask_confirm(_req) {
+      val answer = match c_queue
+        Cons(head, rest) -> { c_queue := rest; head }
+        Nil -> False
+      resume(answer)
+    }
+    ctl ask_prompt(_req) {
+      val answer = match p_queue
+        Cons(head, rest) -> { p_queue := rest; head }
+        Nil -> Nothing
+      resume(answer)
+    }
+  action()
+
+// ============================================================================
+// 2. Structured Async Coroutine with Cancellation (`async_task`)
+// ============================================================================
+
+pub struct async_request
+  kind : string
+  key : string
+  delay_ms : int
+
+pub type async_signal
+  Signal_ok(payload : string)
+  Signal_cancel(reason : string)
+
+pub effect async_task
+  ctl await_signal(request : async_request) : async_signal
+  ctl cancel_task(reason : string) : a
+
+// Await an async resource. When cancelled while suspended, `cancel_task` runs
+// inside the suspended stack so every `with finally` block unwinds deterministically.
+pub fun await_fetch(kind : string, key : string, delay_ms : int) : <async_task> string
+  match await_signal(Async_request(kind, key, delay_ms))
+    Signal_ok(payload) -> payload
+    Signal_cancel(reason) -> cancel_task(reason)
+
+pub fun await_delay(delay_ms : int, label : string = "delay") : <async_task> ()
+  match await_signal(Async_request("delay", label, delay_ms))
+    Signal_ok(_) -> ()
+    Signal_cancel(reason) -> cancel_task(reason)
+
+// Runs `cleanup` if and only if the task is cancelled (not when suspending at
+// `await_fetch` / `await_delay`), then re-raises `cancel_task` so outer
+// cancellation handlers compose cleanly.
+pub fun on_async_cancel<a,e::E>(
+  cleanup : (string) -> e (),
+  action : () -> <async_task|e> a
+) : <async_task|e> a
+  with override
+    ctl await_signal(req) resume(await_signal(req))
+    ctl cancel_task(reason) {
+      mask<async_task> { cleanup(reason) }
+      cancel_task(reason)
+    }
+  action()
+
+pub type async_step<a,e::E>
+  Async_done(value : a)
+  Async_cancelled(reason : string)
+  Async_waiting(request : async_request, resume_with : (async_signal) -> e async_step<a,e>)
+
+pub fun start_async_task<a,e::E>(action : () -> <async_task|e> a) : e async_step<a,e>
+  with handler
+    return(x) Async_done(x)
+    ctl await_signal(req) Async_waiting(req, fn(sig) resume(sig))
+    ctl cancel_task(reason) Async_cancelled(reason)
+  action()
+
+pub fun async_step_is_waiting<a,e::E>(step : async_step<a,e>) : bool
+  match step
+    Async_waiting(_, _) -> True
+    _ -> False
+
+pub fun resolve_async_step<a,e::E>(step : async_step<a,e>, payload : string) : e async_step<a,e>
+  match step
+    Async_waiting(_, k) -> k(Signal_ok(payload))
+    other -> other
+
+pub fun cancel_async_step<a,e::E>(step : async_step<a,e>, reason : string = "cancelled") : e async_step<a,e>
+  match step
+    Async_waiting(_, k) -> k(Signal_cancel(reason))
+    other -> other
+
+// Switch-latest structured concurrency helper: cancels any in-flight task
+// (unwinding its `with finally` blocks) before starting the replacement task.
+pub fun switch_latest_task<a,e::E>(
+  previous : maybe<async_step<a,e>>,
+  action : () -> <async_task|e> a,
+  reason : string = "superseded"
+) : e async_step<a,e>
+  match previous
+    Just(prev) -> {
+      val _ = cancel_async_step(prev, reason)
+      start_async_task(action)
+    }
+    Nothing -> start_async_task(action)
+
+// Synchronous virtual-clock / mock-fetcher handler for testing async pipelines
+// without timers or manual request-id state machines.
+pub fun with_mock_async<a,e::E>(
+  fetcher : (async_request) -> e string,
+  action : () -> <async_task|e> a
+) : e maybe<a>
+  with handler
+    return(x) Just(x)
+    ctl await_signal(req) resume(Signal_ok(fetcher(req)))
+    ctl cancel_task(_reason) Nothing
+  action()

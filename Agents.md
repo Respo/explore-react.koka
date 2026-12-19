@@ -16,13 +16,16 @@
 
 - 仓库根目录：就是 Koka 源码根目录，编译时直接把 repo root 当成模块搜索根。
 - `app.kk`：浏览器入口，只暴露 boot、事件桥接和 runtime snapshot 导入导出。
-- `explore/react.kk`：普通组件唯一的 author import，只 re-export `core/action/state`，不包含 runtime/inspection/renderer。
-- `explore/react/core.kk`、`action.kk`、`state.kk`：component authoring 实现模块；advanced host/tests 可以按边界显式导入。
+- `explore/react.kk`：普通组件唯一的 author import，re-export `core/action/state/boundary`，不包含 runtime/inspection/renderer。
+- `explore/react/core.kk`、`action.kk`、`state.kk`、`boundary.kk`：component authoring 实现模块（含 `ctl` Suspense/Error Boundary、`portal` 效应、`use_local`、`use_presence`、`dom_fx`）；advanced host/tests 可以按边界显式导入。
 - `explore/react/runtime.kk`：browser/app host 使用的 registered callback、scheduled effect 与 snapshot transport。
 - `explore/react/inspection.kk`：tests/devtools 使用的 VDOM、event registry 与 runtime entry 只读查询。
-- `explore/react/renderer.kk`：host/tests 使用的 render、diff 与 patch；不要导入业务 view。
+- `explore/react/renderer.kk`：host/tests 使用的 render、diff、keyed `sync-children` 与 patch；不要导入业务 view。
+- `ui/*`：Ant Design 风格可复用组件库（`theme`、`components`、`form`、`display`、`overlay`），只导入 `explore/react`。
+- `demo/showcase.kk`、`demo/templates/*`：多页面展示站及复杂样板页（Admin CRUD Console、Release Deployment Wizard）。
 - `demo/*`：具体 demo、布局、组件、路由和测试辅助。
-- `examples/first_component/*`：可直接执行的 component authoring 参考；`component.kk` 只使用公共入口，`main.kk` 是明确的 advanced host。
+- `examples/first_component/*`：可直接执行且可原样嵌入展示站的参考；`component.kk` 只使用公共入口，`main.kk` 是明确的 advanced host。
+- `examples/algebraic_effects/*`：`suspense`、`error_boundary` 与 `effect val` Context 的独立运行示例。
 - `demo/runtimeframe.kk`：app 边界的 runtime owner，同时持有业务 model 和框架 state tree。
 - `runtime/*`：只放 DOM 和系统边界的 FFI，不要把业务逻辑塞进来。
 - `scripts/build-koka.mjs`：从仓库根目录调用 Koka，输出到 `src/generated/koka`。
@@ -123,6 +126,8 @@ chrome-devtools take_screenshot --fullPage --filePath .tmp-devtools-full.png
 - `wait_ms` 这类 timer 效果，用 handler 记录延迟值，做“立即完成”的快速测试。
 - 浏览器测试只验证桥接、真实 DOM patch 和端到端交互链路。
 
+完整的可测试性模式与仓库真实用例见 `docs/testing.md`。
+
 ## 新增 Demo 的推荐步骤
 
 现在仓库已经开始有顶层 route，后续加新 demo 建议按这个顺序：
@@ -156,13 +161,11 @@ chrome-devtools take_screenshot --fullPage --filePath .tmp-devtools-full.png
 
 组件交互状态以 **typed store + serializable actions** 为默认方案。它保留 React reducer 的简单心智模型，同时满足 Koka 严格类型、HMR 和 snapshot 恢复需求。
 
-- 普通业务 view 统一 `import explore/react`；不得导入 `explore/react/runtime`、`explore/react/inspection` 或 `explore/react/renderer`。`core/action/state` 保持实现分层，但不再要求组件作者理解三条 import。
-
-- 业务组件用 `(state, dispatch) = use_store(spec, initial = ...)` 读取 reducer pair，不额外暴露 binding record。
-- UI 事件优先用 `on_store_click(name, action = ..., dispatch = ...)` / `on_store_input(...)` 发送 typed action，不直接操作 state tree。
-- domain action 事件优先用 `on_action_click(name, action = ..., dispatch = ...)` / `on_action_input(...)` / `on_action_enter(...)`，不要在每个 element 内重复 forwarding closure。
-- 同一事件固定按顺序发送一个完整 domain action、再按条件发送一个 component-store action 时，使用 `action_store_transition(...)` 构造 handler，并交给现有 `on_local_click(...)` / `on_local_enter(...)`；不要为每种 DOM event 增加 transition helper。
-- `action_store_transition(...)` 总是先发送 domain action；`store_when` 只控制后续 component action。包含多步更新、复杂分支或直接 model 输入时才手写 `on_local_*` handler。
+- 普通业务 view 统一 `import explore/react`；不得导入 `explore/react/runtime`、`explore/react/inspection` 或 `explore/react/renderer`（由 `yarn check:author-surface` 校验）。
+- 通用组件对事件效应 `e` 保持多态（`: react<e> vnode`），不耦合全局 `model` 类型；应用侧视图使用 `app_view vnode`。
+- 简单局部 UI 状态（`bool` / `int` / `string`）优先用 `(value, set_value) = use_local("name", initial)`（内置 HMR snapshot codec）；需要可观测 action 或 replay 恢复时使用 `(state, dispatch) = use_store(spec, initial = ...)`。
+- 所有 UI/domain 事件统一使用 owner-free 的 `on_click("name") { ... }`、`on_input("name") fn(v) { ... }`、`on_enter("name") { ... }`，在回调里直接调用 `set_*`、store `dispatch(...)` 或领域 `app_store` / `emit_*`；不再分裂 `on_local_*` / `on_action_*` / `on_store_*` / `action_store_transition`。
+- 同一事件需要同时提交 domain action 并按条件推进 component-store action 时，复用同一个 closure 交给 `on_click` / `on_enter`，总是先发送完整 domain action，再按条件调用 component `dispatch(...)`。
 - 一个 store 把 state 类型、action 类型、纯 reducer、action codec 和显式 recovery policy 定义在一起；codec 只在 store 定义处出现，不传进组件调用。
 - store 统一通过 labelled `snapshot_store(...)` / `replay_store(...)` 构造，不让业务模块直接依赖 `Store_spec(...)` 的内部字段顺序。`State_codec(...)`、`Action_codec(...)` 仍显式写出 `schema/version/decode/encode`。
 - `snapshot_store(...)` 适合累积、toggle 或无法安全压缩的状态；`replay_store(...)` 只适合有明确 session 边界的纯 component actions，并使用 `Replay_start` / `Replay_replace(slot)` / `Replay_reset` 声明恢复语义。
@@ -171,13 +174,15 @@ chrome-devtools take_screenshot --fullPage --filePath .tmp-devtools-full.png
 - 单个 keyed boundary 优先写成 `component(group, key) { ... }` / `feature_root(group, key) { ... }`，用 Koka trailing-lambda 语法让 lifecycle 边界有鲜明特征；列表仍用 labelled `components(...)` 保持 key/render 映射清楚。
 - `component(...)` / `components(...)` 表示 ordinary child：当前 feature 仍 render、但 child 不再出现时，其 local store 与 effect metadata 会自动清理。filter/条件分支隐藏 child 等同 unmount。
 - `feature_root(...)` 表示 persistent boundary：整个 feature 未 render 时保留 snapshot，供 route 返回、HMR 和 reload 恢复。不要只为保留一个 input draft 就滥用 feature root。
-- feature component 自己持有稳定的 `feature_root(...)`，签名返回 `app_view vnode`，并用 labelled `key` 隔离 local store、effect、listener 与 DOM marker；domain props 是否共享由调用方决定。不要暴露 runtime 四元组或新增 `run_*_panel` adapter。
+- feature component 自己持有稳定的 `feature_root(...)`，并用 labelled `key` 隔离 local store、effect、listener 与 DOM marker；domain props 是否共享由调用方决定。不要暴露 runtime 四元组或新增 `run_*_panel` adapter。
 - 只有真正支持多实例隔离的 feature 才公开 `key`；app-owned singleton（例如全局 Dialog overlay）使用固定 identity，不提供只隔离一部分 runtime surface 的伪多实例参数。
 - `feature_root(...)` 会安装 opaque feature identity；内部 helper 使用 `feature_key()` / `feature_marker(name)` 派生 VDOM sibling key 与 DOM effect marker，不层层转发 `panel_key`，也不读取 raw group/key。
 - `feature_node_key(...)` / `feature_dom_marker(...)` 只保留给 framework/runtime inspection 与 tests，不进入业务 view。
-- 整棵 app tree 只在集成层调用一次 `run_component(owner, group = ..., key = ..., render = fn(owner) ...)`，不要让 layout 手工合并 effects/registries。
+- 整棵 app tree 只在集成层调用一次 `run_component(group = ..., key = ..., render = fn() portal_host { ... })`，不要让 layout 手工合并 effects/registries。
 - 高层 view component 保持一个主要 domain value 位置参数，其余 callback/config props 使用 labelled arguments，例如 `on_input = ...`、`on_submit = ...`、`on_select = ...`。
-- domain reducer/workflow 不读取或写入 child component store；需要 draft 等当前值时，把值放进 serializable domain action，再由组件用 `action_store_transition(...)` 协调一个简单 store transition，或在复杂情况下使用 `on_local_*`。
+- 嵌套弹层（`ui_modal`、`ui_drawer`）统一使用惰性 `body : () -> react<e> list<vnode>` 并先发射自身 portal 再转发 `collect_portals(body)`，保证父弹层严格先于嵌套弹层输出且 `Escape` 按 LIFO 逐层关闭。
+- 进退场动画统一通过 `use_presence(open, duration_ms = ...)` + `state_resource` + 可取消 `dom_fx` 定时器驱动，保持真实 DOM 节点和退出内容，不要使用 `cloneNode` 幽灵节点。
+- domain reducer/workflow 不读取或写入 child component store；需要 draft 等当前值时，把值放进 serializable domain action。
 - action 必须可序列化，方便事件日志、恢复、回放，以及后续 agents/actions/store 工具链。
 
 推荐形态：
@@ -189,26 +194,21 @@ val (Task_editor_state(editing, draft), dispatch_editor) = use_store(
 
 input_text(
   draft,
-  input = on_store_input(
-    "draft-input",
-    action = Change_draft,
-    dispatch = dispatch_editor))
+  input = on_input("draft-input") fn(value) {
+    dispatch_editor(Change_draft(value))
+  })
 
-val save_edit = action_store_transition(
-  Save_task(draft),
-  dispatch = dispatch,
-  store_action = Finish_edit,
-  store = dispatch_editor,
-  store_when = draft != "")
+val save_edit = fn() {
+  dispatch_task(Save_task(draft))
+  if draft != "" then dispatch_editor(Finish_edit) else ()
+}
 
-button(
-  "Save",
-  click = on_local_click("save-edit", save_edit))
+button("Save", click = on_click("save-edit", save_edit))
 ```
 
 完整选择规则和 action observation 顺序见 `docs/action-store-transitions.md`。
 
-`state(...)` / `state_pair(...)` 可以用于没有业务 action 语义的简单实验，但新业务组件只要状态由用户事件更新，就优先定义 typed store。不要继续扩散显式 codec、hook index 或手工 path 的调用形式。
+`state(...)` / `state_pair(...)` 可以用于没有业务 action 语义的简单实验；简单 UI 开关/输入优先 `use_local(...)`，由业务事件驱动且需要观测或回放的状态使用 typed store。不要继续扩散显式 codec、hook index 或手工 path 的调用形式。
 
 ## Action observation 约定
 
@@ -242,6 +242,9 @@ div([
 - 每次 app render 只安装一个 stateful component runtime；feature 通过 scoped vnode component 在同一 handler 内组合。
 - scheduled effects 按组件求值顺序收集；不要把跨组件的 effect 顺序当作数据依赖。
 - 不需要释放资源的 render 后工作使用 `state_effect("name", deps) { ... }`；subscription、observer、timer handle 等使用 labelled `state_resource(name = ..., deps = ..., cleanup = ..., action = ...)`。
+- DOM 副作用统一通过 `dom_fx` 效应表达（`fx_focus`、`fx_flash`、`fx_log`、`fx_schedule_timer`、`fx_cancel_timer`），不在视图中直接调用 `runtime/dom`。
+- `with_hook_scope` 与 `with_feature_scope` 使用 `with finally` 保护，当子树被 `ctl suspend` 或 `ctl fail_render` 中断时调用 `abort_feature_scope` 安全回退，不误扫未访问子组件；`isolate_portals` 在中断时丢弃已缓冲的 portal。
+- `portal_host` 始终挂载 `__portal_overlays` 与 `__portal_toasts` 容器，配合 `renderer.kk` / `runtime/inline/dom.js` 的 keyed `sync-children` 补丁，避免开关或嵌套弹层时触发整页 `replace` 重建。
 - resource 在 deps 变化时先 cleanup 再 setup，并在 ordinary child unmount、`reset_feature(...)` 与 HMR dispose 时 cleanup；persistent feature 仅暂时隐藏时继续保留 resource。
 - cleanup closure 只存在于 host memory registry，不进入 snapshot；cleanup error 记录 host 日志且不得阻断后续 setup/boot。
 - snapshot entry 必须保留稳定 path、schema、version、payload；decoder 对 malformed payload、schema/version 不匹配安全回退。

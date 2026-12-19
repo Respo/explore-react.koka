@@ -64,7 +64,7 @@ fun append_tasks(tasks : list<task>, item : task) : <div> list<task>
 fun clear_completed_tasks(tasks : list<task>) : <div> list<task>
   filter(tasks, fn(item) not(item.done))
 
-fun todo_add_task(owner : model) : <browser_host,div> model
+fun todo_add_task(owner : model) : <audit_log,div> model
   if owner.draft == "" then
     owner(notice = "Draft is empty. Type something before adding.")
   else {
@@ -76,7 +76,7 @@ fun todo_add_task(owner : model) : <browser_host,div> model
     with_next_id(notice = "Added a new task from the Koka store.")
   }
 
-fun todo_handle_clear_completed(owner : model) : <browser_host,div> model
+fun todo_handle_clear_completed(owner : model) : <audit_log,confirm_prompt,div> model
   if not(any(owner.tasks, fn(item) item.done)) then
     owner(notice = "There are no completed tasks to clear.")
   else if confirm_action("Clear every completed task?") then {
@@ -86,18 +86,21 @@ fun todo_handle_clear_completed(owner : model) : <browser_host,div> model
   } else
     owner(notice = "Clear completed cancelled.")
 
-pub fun dispatch_todo_action(action : todo_action, owner : model) : <action_observation,browser_host,div> model
+pub fun dispatch_todo_action(action : todo_action, owner : model) : <action_observation,audit_log,confirm_prompt,div> model
   emit_action(source = "domain", target = "todo", codec = todo_action_codec, action = action)
   match action
     Add_task -> todo_add_task(owner)
     Set_filter(filter_name) -> owner(filter_name = filter_name, notice = "Primary list switched to `" ++ filter_name ++ "`.")
     Clear_completed -> todo_handle_clear_completed(owner)
 
+pub fun emit_todo(action : todo_action) : <action_observation,app_store,audit_log,confirm_prompt,div> ()
+  write_model(dispatch_todo_action(action, read_model()))
+
 pub fun dispatch_task_item_action(
   action : task_item_action,
   item : task,
   owner : model
-) : <action_observation,browser_host,div> model
+) : <action_observation,audit_log,confirm_prompt,div> model
   val tid = task/id(item)
   emit_action(source = "domain", target = "todo/tasks/" ++ tid.show, codec = task_item_action_codec, action = action)
   match action
@@ -134,3 +137,6 @@ pub fun dispatch_task_item_action(
       else
         owner(notice = "Removal cancelled by confirm effect.")
     }
+
+pub fun emit_task(item : task, action : task_item_action) : <action_observation,app_store,audit_log,confirm_prompt,div> ()
+  write_model(dispatch_task_item_action(action, item, read_model()))

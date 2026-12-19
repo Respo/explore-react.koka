@@ -51,9 +51,20 @@ function disposeRuntime() {
   runtime.disposeRuntime();
 }
 
+let lastRenderedHash = window.location.hash;
+
+function syncScrollOnRouteChange() {
+  const currentHash = window.location.hash;
+  if (currentHash !== lastRenderedHash) {
+    lastRenderedHash = currentHash;
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+}
+
 function installBridges() {
   window.__kokaDispatchClick = (payload) => {
     runtime.dispatchClick(payload);
+    syncScrollOnRouteChange();
     scheduleSnapshotSave();
   };
   window.__kokaDispatchInput = (channel, value) => {
@@ -62,6 +73,7 @@ function installBridges() {
   };
   window.__kokaDispatchRoute = (routeName) => {
     runtime.dispatchRoute(routeName);
+    syncScrollOnRouteChange();
     scheduleSnapshotSave();
   };
 }
@@ -71,6 +83,7 @@ const restoredSnapshot =
 
 installBridges();
 runtime.bootWithSnapshot("app", restoredSnapshot);
+lastRenderedHash = window.location.hash;
 window.addEventListener("pagehide", flushSnapshot);
 
 if (import.meta.hot) {

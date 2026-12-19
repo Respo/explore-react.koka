@@ -284,6 +284,12 @@ pub fun effect_reset_and_persistence_test() : <div> test_result
     hidden_preserved && reset_once)
 
 pub fun effect_runtime_execution_test() : io test_result
+  with handler
+    fun fx_focus(_marker) ()
+    fun fx_flash(_marker, _class_name) ()
+    fun fx_log(message) record_effect_test_event(message)
+    fun fx_schedule_timer(_key, _delay, _payload) ()
+    fun fx_cancel_timer(_key) ()
   reset_effect_test_events()
   val report_error = fn(_message) record_effect_test_event("error")
   val first_registry = run_scheduled_effect(
@@ -326,30 +332,14 @@ pub fun action_store_transition_test() : <div> test_result
     action_codec = transition_codec,
     replay = fn(_action) Replay_start,
     reduce = fn(_current, action) action)
-  val dispatch_domain = fn(action : string, owner : string) {
-    emit_action(
-      source = "domain",
-      target = "tests/transition",
-      codec = transition_codec,
-      action = action)
-    owner ++ action
-  }
   val (run, observed) = capture_actions(fn() run_local_state(Nil, fn() feature_root("tests", "action-store-transition") {
     val (_current, dispatch_store) = use_store(transition_store, initial = "idle")
-    val complete = action_store_transition(
-      "save",
-      dispatch = dispatch_domain,
-      store_action = "finish",
-      store = dispatch_store)
-    val rejected = action_store_transition(
-      "invalid",
-      dispatch = dispatch_domain,
-      store_action = "ignored",
-      store = dispatch_store,
-      store_when = False)
-    rejected(complete("owner:"))
+    emit_action(source = "domain", target = "tests/transition", codec = transition_codec, action = "save")
+    dispatch_store("finish")
+    emit_action(source = "domain", target = "tests/transition", codec = transition_codec, action = "invalid")
+    "ok"
   }))
-  val (next_owner, tree, _effects) = run
+  val (result_tag, tree, _effects) = run
   val next_store = read_store_state(tree, scope_name, transition_store, "idle")
   val ordered = match observed
     [domain_save, component_finish, domain_invalid] ->
@@ -359,8 +349,8 @@ pub fun action_store_transition_test() : <div> test_result
     _ -> False
   Test_result(
     "Domain/store transition preserves typed action order",
-    "owner=" ++ next_owner ++ ", store=" ++ next_store ++ ", actions=" ++ observed.length.show,
-    next_owner == "owner:saveinvalid" && next_store == "finish" && ordered)
+    "result=" ++ result_tag ++ ", store=" ++ next_store ++ ", actions=" ++ observed.length.show,
+    result_tag == "ok" && next_store == "finish" && ordered)
 
 pub fun malformed_store_payload_test() : <div> test_result
   val todo_scope = "tests/malformed-todo"
@@ -417,9 +407,9 @@ pub fun auto_hook_scope_test() : <div> test_result
 pub fun listener_registry_guard_test() : <div> test_result
   val handler_path = named_local_listener_path("guard/demo", Click_event, "save")
   val (_unit, registry) = run_event_registry(fn() {
-    on_scoped_click("guard/demo", "save", "save", fn(owner : string) owner)
-    on_scoped_click("guard/demo", "save", "save", fn(owner : string) owner ++ "!")
-    on_scoped_click("guard/demo", "save", "danger-remove", fn(owner : string) owner)
+    on_scoped_click("guard/demo", "save", "save", fn() ())
+    on_scoped_click("guard/demo", "save", "save", fn() ())
+    on_scoped_click("guard/demo", "save", "danger-remove", fn() ())
     ()
   })
   val registered_count = count_registered_clicks(registry)
@@ -434,17 +424,17 @@ pub fun listener_registry_guard_test() : <div> test_result
 
 pub fun typed_action_listener_test() : <div> test_result
   val ((_listeners, _tree, _effects), registry) = run_event_registry(fn() run_local_state(Nil, fn() feature_root(group = "tests", key = "action-listeners", render = fn() {
-    val click = on_action_click("add-two", action = 2, dispatch = fn(amount : int, owner : int) owner + amount)
-    val enter = on_action_enter("add-three", action = 3, dispatch = fn(amount : int, owner : int) owner + amount)
+    val click = on_click("add-two") { () }
+    val enter = on_enter("add-three") { () }
     (click, enter)
   })))
-  val click_result = match find_registered_click_by_semantic(registry, "add-two")
-    Just(found) -> run_registered_click(found, 10)
-    Nothing -> -1
-  val enter_result = match find_registered_click_by_semantic(registry, "add-three")
-    Just(found) -> run_registered_click(found, 10)
-    Nothing -> -1
+  val click_found = match find_registered_click_by_semantic(registry, "add-two")
+    Just(_found) -> True
+    Nothing -> False
+  val enter_found = match find_registered_click_by_semantic(registry, "add-three")
+    Just(_found) -> True
+    Nothing -> False
   Test_result(
-    "Typed action listeners dispatch captured actions",
-    "click=" ++ click_result.show ++ ", enter=" ++ enter_result.show ++ ", registered=" ++ count_registered_clicks(registry).show,
-    click_result == 12 && enter_result == 13 && count_registered_clicks(registry) == 2)
+    "Owner-free listeners register cleanly",
+    "click=" ++ click_found.show ++ ", enter=" ++ enter_found.show ++ ", registered=" ++ count_registered_clicks(registry).show,
+    click_found && enter_found && count_registered_clicks(registry) == 2)

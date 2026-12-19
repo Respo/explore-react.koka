@@ -1,6 +1,4 @@
-# Component 错误与诊断 cookbook / Component error and diagnosis cookbook
-
-# 中文
+# Component 错误与诊断 cookbook
 
 这个页面面向已经写出第一个组件、但在 Koka 报错或热更新恢复时卡住的作者。先运行：
 
@@ -83,11 +81,9 @@ pub type disclosure_action
 
 ```koka
 button(
-  "Show answer",
-  click = on_store_click(
-    "toggle-disclosure",
-    action = Toggle_disclosure,
-    dispatch = dispatch))
+  if open then "Hide answer" else "Show answer",
+  class = "ui-btn ui-btn-primary",
+  click = on_click("toggle-disclosure") { dispatch(Toggle_disclosure) })
 ```
 
 如果名称在另一个模块定义，也同时检查上一节的 `pub`。可直接对照持续编译的 [示例 action 和 listener](../examples/first_component/component.kk)。
@@ -120,24 +116,19 @@ input_text(draft, class = "input", input = change_listener)
 
 ## 5. `use_store` 后函数的 effect row 不再匹配
 
-**症状：** 为组件显式写了一个过窄的返回 effect（例如只写 `<div>`），加入 `use_store`、`on_store_click`、`state_effect` 后 Koka 报 effect 不匹配或缺少 capability。
+**症状：** 为组件显式写了一个过窄的返回 effect（例如只写 `<div>`），加入 `use_store`、`on_click`、`state_effect` 后 Koka 报 effect 不匹配或缺少 capability。
 
-这不是要把 runtime tree 暴露给业务 view。store、listener 和 scheduled effect 都是 component 生命周期的一部分，函数签名需要使用应用或 feature 已声明的 view alias。可执行示例把复杂行集中在一个命名 alias：
+这不是要把 runtime tree 暴露给业务 view。store、listener、portal 和 scheduled effect 都是组件生命周期的一部分。可跨应用复用的通用组件使用多态别名 `react<e>`：
 
 ```koka
-pub alias disclosure_event_effect =
-  <action_observation,local_state_read,local_state_write>
-
-pub alias disclosure_view = component_effect<(),disclosure_event_effect>
-
-pub fun disclosure_panel(key : string = "panel") : disclosure_view vnode
+pub fun disclosure_panel<e::E>(key : string = "panel") : react<e> vnode
   feature_root("first-component", key) {
     val (open, dispatch) = use_store(disclosure_store, initial = False)
     // ...
   }
 ```
 
-在 app 内，通常直接复用应用已有的 `app_view` alias；不要在每个 helper 手写一条近似 effect row，也不要为了消除错误而移除 typed store 或 lifecycle boundary。先让私有 helper 的 effect 由其调用位置推导，只有跨模块公开的 component API 才给它一个稳定、命名的 view alias。
+在 app 内，需要读写领域 `app_store` 的视图直接复用 `app_view`；不要在每个 helper 手写一条近似 effect row，也不要为了消除错误而移除 typed store 或 lifecycle boundary。先让私有 helper 的 effect 由其调用位置推导，只有跨模块公开的 component API 才标注 `react<e>` 或 `app_view`。
 
 ## 6. reload/HMR 后状态回到 `initial`
 
@@ -177,187 +168,27 @@ div(components(
 
 单个 ordinary child 使用 `component(group, key) { ... }`；整个页面 feature 暂时离开 route 仍要保留 snapshot 时使用 `feature_root(group, key) { ... }`。不要手工拼 path，也不要用数组位置当 key。选择与清理语义见 [Component lifecycle](component-lifecycle.md)。
 
-## 何时报告框架问题
+## 8. 尾随 `{ ... }` block 与 named arguments 混用报错
 
-先用 `yarn example:first-component` 确认本地 public surface 可编译；再缩小到一个只导入 `explore/react` 的最小组件。若问题仍存在，请报告：Koka 版本、完整的第一条错误、最小源码、期望/实际结果，以及它属于编译、事件、生命周期还是 recovery。不要附带 localStorage snapshot 中的用户数据。
+**症状：** 调用 `error_boundary`、`suspense_with`、`transition_suspense` 等带尾随 block 的函数时，将前置参数写成 named argument 会触发 Koka v3.2.3 语法错误。
 
-# English
-
-This page is for authors who have written a first component but get stuck on a Koka error or HMR recovery. Start by running:
-
-```bash
-yarn example:first-component
-```
-
-It is the continuously compiled reference for the current public API. Read the **first** compiler error, then use the categories below to decide whether it is Koka type checking, a Respo authoring boundary, or an expected snapshot-recovery fallback. Koka wording varies slightly by version, so this page names stable symptoms instead of brittle full error text.
-
-| What you see | Category | First action |
-| --- | --- | --- |
-| A business component imports `runtime`, `inspection`, or `renderer` | Framework boundary | Return to `import explore/react`; run `yarn check:author-surface` |
-| A cross-module type, constructor, or value is not found | Koka compile error | Check `pub` and constructor capitalization |
-| `attrs`, `children`, or an element property is rejected | Koka compile error / legacy API | Keep positional content and use flat labelled arguments |
-| `use_store`, a listener, or an effect breaks a function signature | Koka effect-row error | Reuse a feature/app view alias; do not guess an effect row |
-| A draft follows the wrong item after a list reorder | Lifecycle diagnosis | Use `components(..., key = ...)` for stateful children |
-| Local state returns to `initial` after HMR/reload | Recovery diagnosis | Check codec schema, version, and `decode` compatibility |
-
-This page never asks component authors to inspect the runtime tree, assemble a scope/path, or directly import advanced modules.
-
-## 1. A business component imports an advanced runtime module
-
-**Symptom:** `yarn check:author-surface` reports that a business view imports `explore/react/runtime`, `explore/react/inspection`, or `explore/react/renderer`. This is not an ordinary Koka type error; it is the Respo authoring contract that keeps the component API small.
-
-Incorrect:
+修复：将前置参数按位置传递，例如：
 
 ```koka
-import explore/react/runtime
-import explore/react/core
-```
-
-Fix:
-
-```koka
-import explore/react
-```
-
-`runtime` owns registered callbacks, effects, and snapshot transport for the browser/app host. `inspection` and `renderer` serve tests/devtools and hosts. An ordinary component describes only `vnode`, typed actions/stores, and lifecycle boundaries. Keep host capability in an integration module such as the [first component executable host](../examples/first_component/main.kk), rather than threading runtime capability through a business view.
-
-## 2. A cross-module declaration is “not found” or “not exported”
-
-**Symptom:** After importing another module, Koka still says that a type, value, or constructor is unavailable. The usual cause is that the declaration used across modules is missing `pub`.
-
-Incorrect:
-
-```koka
-module my/disclosure
-
-type disclosure_action
-  Toggle_disclosure
-
-val disclosure_store = snapshot_store(...)
-```
-
-If another module needs the action type, constructor, or store, expose the actual declaration:
-
-```koka
-module my/disclosure
-
-pub type disclosure_action
-  Toggle_disclosure
-
-pub val disclosure_store = snapshot_store(...)
-```
-
-Do not add single-line accessor wrappers around fields or existing declarations. Consumers should use the public type, constructor, store, or struct field directly. Mark only genuine cross-module API as `pub`; keep implementation helpers private.
-
-## 3. An action constructor name does not match
-
-**Symptom:** An action constructor such as `Toggle_disclosure` is reported as undefined even though its action type is declared in the same module.
-
-Koka type constructors start with an uppercase letter. This declaration creates `Toggle_disclosure`, not `toggle_disclosure`:
-
-```koka
-pub type disclosure_action
-  Toggle_disclosure
-```
-
-Use the same uppercase constructor in both event and codec code:
-
-```koka
-button(
-  "Show answer",
-  click = on_store_click(
-    "toggle-disclosure",
-    action = Toggle_disclosure,
-    dispatch = dispatch))
-```
-
-When the name comes from another module, also check `pub` from the previous section. Compare the continuously compiled [example action and listener](../examples/first_component/component.kk).
-
-## 4. `attrs` / `children` or an element labelled argument does not match
-
-**Symptom:** Calling `div`, `button`, or `input_text` gives an unknown-label or argument-type error, often after bringing back an old nested record shape.
-
-Respo element content is the first positional argument; common attributes and events are flat labelled arguments. Do not write `attrs = ...` or `children = ...`:
-
-```koka
-div(
-  [strong(item.title)],
-  key = item.id,
-  class = "task-item")
-
-button(
-  "Save",
-  class = "button",
-  click = save_listener)
-```
-
-`input_text` likewise takes its value first and events as `input = ...` and `enter = ...`:
-
-```koka
-input_text(draft, class = "input", input = change_listener)
-```
-
-Use `extra_attrs` or `extra_events` only for uncommon DOM capability. The full element table is in [Component author API](component-authoring.md#1-elements).
-
-## 5. An effect row no longer matches after `use_store`
-
-**Symptom:** A component has an explicitly too-narrow return effect (for example only `<div>`), then adding `use_store`, `on_store_click`, or `state_effect` yields an effect mismatch or missing capability.
-
-This does not mean that a business view should expose the runtime tree. Stores, listeners, and scheduled effects are part of component lifecycle, so the signature must use an app or feature view alias already declared for that boundary. The executable example keeps the row in one named alias:
-
-```koka
-pub alias disclosure_event_effect =
-  <action_observation,local_state_read,local_state_write>
-
-pub alias disclosure_view = component_effect<(),disclosure_event_effect>
-
-pub fun disclosure_panel(key : string = "panel") : disclosure_view vnode
-  feature_root("first-component", key) {
-    val (open, dispatch) = use_store(disclosure_store, initial = False)
-    // ...
-  }
-```
-
-Inside an app, normally reuse its existing `app_view` alias. Do not hand-write a nearly-correct effect row on every helper, and do not remove a typed store or lifecycle boundary just to silence the error. Let private helpers infer effects from their caller; give only an exported component API a stable named view alias.
-
-## 6. Local state returns to `initial` after reload or HMR
-
-**Symptom:** There is no compile error, but a local store starts from `initial` after refresh or JavaScript hot replacement.
-
-This is a safe snapshot-recovery fallback; it does not mean the domain model was lost. `snapshot_store(...)` and `replay_store(...)` restore only state/actions recognized by the current codec. Check all three:
-
-1. `schema` is a stable semantic name, not a string renamed with an implementation detail;
-2. `version` agrees with versions accepted by `decode`;
-3. when an old payload changes shape, the decoder explicitly migrates it or deliberately returns `Nothing` to reset that store.
-
-For example, after upgrading to v2, keep a v1 migration path; unknown versions safely fall back:
-
-```koka
-decode = fn(version, payload) {
-  if version == 2 then decode_v2(payload)
-  else if version == 1 then migrate_v1(payload)
-  else Nothing
+error_boundary(fn(err) p("caught:" ++ err.code)) {
+  guard_render(False, code = "E_BOOM", message = "boom")
+  p("unreachable")
 }
 ```
 
-Do not read snapshots, action logs, or the runtime tree from a business view to “fix” recovery. See [Store recovery](store-recovery.md) for snapshot/replay selection and version-migration rules.
+## 9. 嵌套 Portal 弹层被父弹层遮挡或 `Escape` 顺序相反
 
-## 7. Local state does not follow a list item or disappears unexpectedly
+**症状：** 在 Modal 中打开嵌套 Drawer（或在 Drawer 中打开嵌套 Modal），子弹层却渲染在父弹层下方，按 `Escape` 先关闭了父弹层。
 
-**Symptom:** An input draft, expanded state, or resource follows another item after a list reorder; or a conditional branch disappears and state is cleaned up when you expected it to remain.
+原因：Koka 对函数参数采用严格求值；若直接传 `body = [nested_drawer]`，子弹层会在父弹层发射 portal 之前就被求值。
 
-This is a lifecycle diagnosis, not a type error. Whenever a child owns local state, an effect, or a listener, give it a semantically stable keyed boundary. Use `components(...)` for a list:
+修复：将 `body` 设为惰性 thunk `() -> react<e> list<vnode>`，在组件内调用 `collect_portals(body)`，**先** `emit_portal` 父弹层，**再**转发 `nested_portals`。参考 [ui/overlay.kk](../ui/overlay.kk)。
 
-```koka
-div(components(
-  items,
-  group = "tasks",
-  key = fn(item) item.id,
-  render = task_row))
-```
+## 何时报告框架问题
 
-Use `component(group, key) { ... }` for one ordinary child. Use `feature_root(group, key) { ... }` when an entire page feature temporarily leaves a route but must retain its snapshot. Do not assemble paths by hand or use an array position as a key. See [Component lifecycle](component-lifecycle.md) for ownership and cleanup semantics.
-
-## When to report a framework problem
-
-First use `yarn example:first-component` to confirm that the local public surface compiles, then reduce the problem to a component that imports only `explore/react`. If it still fails, report the Koka version, the complete first error, minimal source, expected/actual behavior, and whether it concerns compilation, events, lifecycle, or recovery. Do not include user data from a localStorage snapshot.
+先用 `yarn example:first-component` 确认本地 public surface 可编译；再缩小到一个只导入 `explore/react` 的最小组件。若问题仍存在，请报告：Koka 版本、完整的第一条错误、最小源码、期望/实际结果，以及它属于编译、事件、生命周期还是 recovery。不要附带 localStorage snapshot 中的用户数据。

@@ -12,13 +12,14 @@ import demo/todo/state
 import demo/todo/view
 import demo/todo/viewmodel
 import explore/react/action
+import explore/react/boundary
 import explore/react/core
 import explore/react/renderer
 import explore/react/state
 import explore/react/runtime
 import explore/react/inspection
 
-fun timer_logic() : <browser_host> string
+fun timer_logic() : <timer> string
   wait_ms(20)
   wait_ms(20)
   wait_ms(40)
@@ -55,7 +56,7 @@ pub fun registered_input_handler_test() : <div> test_result
   val handlers = h0.registry
   match find_registered_input_by_semantic(handlers, "draft-input")
     Just(found_input) -> {
-      val updated = run_runtime_action(current_runtime_frame(h0.owner, h0.runtime_tree), fn(current_owner) run_registered_input(found_input, "closure draft", current_owner)).owner
+      val updated = run_runtime_action(current_runtime_frame(h0.owner, h0.runtime_tree), fn() run_registered_input(found_input, "closure draft")).owner
       Test_result("Registered input handler updates draft", "inputs=" ++ count_registered_inputs(handlers).show ++ ", draft=" ++ updated.draft, updated.draft == "closure draft")
     }
     Nothing -> Test_result("Registered input handler updates draft", "draft-input missing", False)
@@ -108,7 +109,7 @@ pub fun route_subroute_normalization_test() : <div> test_result
   Test_result(
     "Route subpages normalize",
     "lab=" ++ lab_route ++ ", effects=" ++ effects_route ++ ", legacy=" ++ legacy_lab ++ "/" ++ legacy_effects,
-    lab_route == "lab-search" && effects_route == "effects-dialogs" && legacy_lab == "lab-board" && legacy_effects == "effects-core" && observed)
+    lab_route == "lab-search" && effects_route == "components-overlays" && legacy_lab == "lab-board" && legacy_effects == "effects-suspense" && observed)
 
 pub fun route_bar_click_is_local_test() : <div> test_result
   with with_test_browser(False, "T+0")
@@ -124,17 +125,19 @@ pub fun route_bar_click_is_local_test() : <div> test_result
     checks_payload == component_listener_path("app", "root", Click_event, "nav-checks") && in_registry && h1.owner.route_name == "checks")
 
 pub fun app_feature_registry_test() : <div> test_result
-  val registry = app_harness(initial_model()).registry
+  val home_registry = app_harness(initial_model()).registry
+  val todo_registry = app_harness(initial_model()(route_name = "todo")).registry
+  val lab_registry = app_harness(initial_model()(route_name = "lab-board")).registry
   val shell_path = component_listener_path("app", "root", Click_event, "nav-checks")
   val todo_path = component_listener_path("todo", "panel", Click_event, "add-task")
   val lab_path = component_listener_path("lab", "panel", Click_event, "load-board")
-  val shell_registered = match find_registered_click(registry, shell_path) { Just(_) -> True; Nothing -> False }
-  val todo_registered = match find_registered_click(registry, todo_path) { Just(_) -> True; Nothing -> False }
-  val lab_registered = match find_registered_click(registry, lab_path) { Just(_) -> True; Nothing -> False }
+  val shell_registered = match find_registered_click(home_registry, shell_path) { Just(_) -> True; Nothing -> False }
+  val todo_registered = match find_registered_click(todo_registry, todo_path) { Just(_) -> True; Nothing -> False }
+  val lab_registered = match find_registered_click(lab_registry, lab_path) { Just(_) -> True; Nothing -> False }
   Test_result(
     "App runner collects feature components",
-    "shell=" ++ shell_registered.show ++ ", todo=" ++ todo_registered.show ++ ", lab=" ++ lab_registered.show ++ ", warnings=" ++ registry.warnings.length.show,
-    shell_registered && todo_registered && lab_registered && is-empty(registry.warnings))
+    "shell=" ++ shell_registered.show ++ ", todo=" ++ todo_registered.show ++ ", lab=" ++ lab_registered.show ++ ", warnings=" ++ home_registry.warnings.length.show,
+    shell_registered && todo_registered && lab_registered && is-empty(home_registry.warnings) && is-empty(todo_registry.warnings) && is-empty(lab_registry.warnings))
 
 fun count_vnode_attr_values(nodes : list<vnode>, name : string, value : string) : <div> int
   match nodes
@@ -145,10 +148,12 @@ fun count_vnode_attr_values(nodes : list<vnode>, name : string, value : string) 
       count_vnode_attr_values(rest, name, value)
 
 fun todo_feature_pair_render(frame : runtime_frame) : <div> component_harness
-  val (next_frame, tree, effects, registry) = run_runtime_render(frame, fn(owner) run_stateful_component(owner, fn(current) div([
-    todo_panel(todo_panel_state_of(current), key = "left"),
-    todo_panel(todo_panel_state_of(current), key = "right"),
-  ])))
+  val (next_frame, tree, effects, registry) = run_runtime_render(frame, fn(owner) run_stateful_component(fn() portal_host {
+    div([
+      todo_panel(todo_panel_state_of(owner), key = "left"),
+      todo_panel(todo_panel_state_of(owner), key = "right"),
+    ])
+  }))
   Component_harness(runtime_frame/owner(next_frame), tree, effects, registry, runtime_frame/runtime_tree(next_frame))
 
 pub fun feature_component_key_test() : <div> test_result
@@ -295,12 +300,12 @@ pub fun harness_multi_step_test() : <div> test_result
 
 pub fun app_runtime_preserves_child_store_test() : <div> test_result
   with with_test_browser(False, "T+0")
-  val h0 = app_harness(initial_model())
+  val h0 = app_harness(initial_model()(route_name = "todo"))
   val h1 = app_harness_click_payload(h0, keyed_button_payload(h0.tree, "2", "Edit"))
   val input_channel = keyed_input_channel(h1.tree, "2", "task-draft-2")
   val h2 = app_harness_input_channel(h1, input_channel, "draft through app runtime")
   val away = app_harness_click_payload(h2, button_payload_by_text(h2.tree, "Checks"))
-  val restored = app_harness_click_payload(away, button_payload_by_text(away.tree, "Todo"))
+  val restored = app_harness_click_payload(away, button_payload_by_text(away.tree, "Templates"))
   val editor_state = match find(restored.owner.tasks, fn(item) 2 == task/id(item))
     Just(item) -> inspect_task_editor(restored.runtime_tree, item)
     Nothing -> Task_editor_state(False, "")

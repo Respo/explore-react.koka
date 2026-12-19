@@ -1,96 +1,76 @@
-# Koka Algebraic Effects in a React-like UI
+# 用 Koka 代数效应探索 React 式 UI
 
-> This repository is an AI-generated and AI-assisted research prototype. It is
-> intended for experimentation, not as a production-ready framework or starter.
+> 本仓库是一个 AI 辅助开发的实验性研究原型，主要用于探索代数效应与纯函数式 UI 运行时，不面向生产环境。
 
-This repo explores a React-like component runtime in Koka, with Algebraic
-Effects used for browser capabilities, test substitution, component-local
-state, and event dispatch.
+这个项目尝试在 Koka 语言中实现一个 React 风格的组件框架，核心关注点是用代数效应（Algebraic Effects）承担真正的非局部控制流（`ctl` Suspense 与 Error Boundary）、动态作用域 Context（`effect val`）、无 `owner` 透传的组件组合（`react<e>`）、可测试的 `dom_fx` 副作用，以及细粒度宿主能力边界。
 
-## Start with component authoring
+## 快速开始
 
-Ordinary components need one framework import:
+普通业务组件只需要一个框架导入入口：
 
 ```koka
 import explore/react
 ```
 
-This entry exposes elements, typed actions/stores, keyed lifecycle, and effects;
-advanced runtime, inspection, and renderer modules remain explicit host/test
-imports.
+该入口统一 re-export `core`、`action`、`state` 和 `boundary` 四个模块（宿主/测试使用的 `runtime`、`inspection` 与 `renderer` 仍保持显式导入）。
 
-Run the first component before opening the browser demo:
+启动浏览器展示站前，可以先运行两个独立的命令行示例：
 
 ```bash
 yarn example:first-component
+koka --target=jsnode --builddir=.koka-example --execute examples/algebraic_effects/main.kk
+yarn dev
 ```
 
-It compiles a public-authoring component, prints its initial render, sends one
-typed action, and prints the updated render. The [quick start](docs/quick-start.md)
-links to that compiled source instead of maintaining a second tutorial copy.
+日常开发推荐按 6 个概念渐进学习：
 
-Learn the normal path as four tasks; runtime ownership and snapshot transport
-are advanced integration topics, not prerequisites:
+1. **Elements**：内容放第一个位置参数，常用属性与事件压平为 labelled arguments（`div`、`button`、`input_text`、`textarea`、`empty` 以及表格/代码/布局元素）。
+2. **Boundaries & Lifecycle**：`component(group, key) { ... }`、`components(...)` 与 `feature_root(group, key) { ... }`，并通过 `with finally` 在 `ctl` 中断时安全回退 scope。
+3. **State & Events**：零样板的 `use_local("name", initial)`（内置 `bool` / `int` / `string` HMR codec）、可观测/可回放的 `use_store(spec, initial = ...)`，以及统一的 owner-free `on_click` / `on_input` / `on_enter`。
+4. **Algebraic Control Flow**：`suspense` / `suspense_with` / `transition_suspense`（`ctl suspend`）、`error_boundary` / `guard_render`（`ctl fail_render`），以及原生 `effect val` Context（`current_theme`、`current_density`、`current_filter`）。
+5. **Portals & Presence 动效**：`create_portal` / `portal_host` / `isolate_portals`，以及基于 `state_resource` + 可取消 `dom_fx` 定时器的 `use_presence` 进退场动画。
+6. **Side Effects & Host Capabilities**：`state_effect` / `state_resource` + 可测试的 `dom_fx`（`fx_focus`、`fx_flash`、`fx_log`、`fx_schedule_timer`、`fx_cancel_timer`），以及正交拆分的 host 效应（`audit_log`、`confirm_prompt`、`clock`、`timer`、`current_operator`、`lab_api`）。
 
-1. **Elements:** write ordinary view functions with positional content and
-   labelled attributes/events.
-2. **Keyed components:** add `component(...)` / `components(...)` only when a
-   child needs stable lifecycle identity.
-3. **Typed stores/actions:** define a serializable action and use
-   `(state, dispatch) = use_store(spec, initial = ...)`.
-4. **Effects:** use `state_effect(...)` for post-render work and
-   `state_resource(...)` for setup/cleanup lifecycles; keep browser/service
-   capabilities as explicit Koka effects.
+推荐阅读顺序：先看 [快速上手指南](docs/quick-start.md)，再把 [组件作者 API 速查](docs/component-authoring.md) 当作日常参考；遇到编译或恢复问题时查阅 [组件错误与诊断 cookbook](docs/component-error-cookbook.md)。进阶主题见：
 
-Start with the bilingual [component quick start](docs/quick-start.md), then use
-the [one-page component author API](docs/component-authoring.md) as the normal
-reference. When an error interrupts that path, use the bilingual
-[component error and diagnosis cookbook](docs/component-error-cookbook.md).
-Persistent feature identity, recovery, and cross-domain/local transitions are
-introduced only when needed:
+- [组件生命周期与快照保留](docs/component-lifecycle.md)
+- [Effect 与 Presence 生命周期](docs/effect-lifecycle.md)
+- [Typed store 恢复策略](docs/store-recovery.md)
+- [Domain 与 component-store transitions](docs/action-store-transitions.md)
+- [可测试性与测试示例指南](docs/testing.md)
 
-- [component lifecycle](docs/component-lifecycle.md)
-- [effect lifecycle](docs/effect-lifecycle.md)
-- [store recovery](docs/store-recovery.md)
-- [action/store transitions](docs/action-store-transitions.md)
+当前设计刻意区分两类状态：
 
-The current design deliberately separates two kinds of state:
+- **领域状态（domain state）**：存放在应用 `model` 中，通过 typed feature action 修改；
+- **组件状态（component state）**：由框架持有的 runtime tree 管理，通过可序列化的 action 或 `use_local` 修改。
 
-- domain state lives in the application `model` and changes through typed
-  feature actions;
-- component state lives in a framework-owned runtime tree and changes through
-  typed, serializable store actions.
+这样既能让业务数据保持清晰、可序列化、可检查，也能让输入草稿、展开状态等临时 UI 状态在 Vite HMR 热替换或页面刷新后自动恢复。
 
-That split keeps business data serializable and inspectable while allowing
-component drafts, expanded rows, and other transient UI state to survive a
-JavaScript hot replacement or be restored from `localStorage`.
+## 当前组件模型
 
-## Current component model
-
-| React idea | This repo in Koka |
+| React 概念 | 本仓库中的 Koka 实现 |
 | --- | --- |
-| view function | a function returning an `app_view vnode` expression |
-| keyed component instance | `component(...)` / `components(...)` |
-| reusable persistent feature | an exported component owns `feature_root(...)` and may expose labelled `key`; app singletons keep a fixed identity |
-| app runtime | one `run_component(...)` call at the integration boundary |
-| local reducer | `(state, dispatch) = use_store(spec, initial=...)` |
-| local dispatch | `dispatch(action)` or `on_store_*` |
-| app reducer/action | `on_action_click(...)` / `on_action_input(...)` / `on_action_enter(...)` |
-| domain + local transition | `action_store_transition(...)` reused by `on_local_click(...)` / `on_local_enter(...)` |
-| post-render effect | `state_effect("name", deps) { ... }` |
-| managed effect resource | `state_resource(name=..., deps=..., cleanup=..., action=...)` |
-| Context-like value | a Koka `val` effect |
-| browser/service capability | a Koka `fun` effect |
-| test double | an alternate effect handler |
+| 视图函数 | 通用组件返回 `react<e> vnode`，应用侧视图返回 `app_view vnode` |
+| 带 key 的组件实例 | `component(...)` / `components(...)` |
+| 可复用持久特性 | 导出组件内部持有 `feature_root(...)`，可按需暴露 labelled `key`；全局单例保持固定 identity |
+| 应用根节点 runtime | 集成边界调用一次 `run_component(group = ..., key = ..., render = ...)`，内包 `portal_host { ... }` |
+| 轻量局部 UI 状态 | `(value, set_value) = use_local("name", initial)`（内置 `bool` / `int` / `string` HMR codec） |
+| 局部 reducer | `(state, dispatch) = use_store(spec, initial = ...)` |
+| 统一事件绑定 | `on_click("name") { ... }` / `on_input("name") fn(v) { ... }` / `on_enter("name") { ... }` |
+| Suspense 与错误边界 | `suspense_with` / `transition_suspense`（`ctl suspend`）与 `error_boundary`（`ctl fail_render`） |
+| Portal 与 Presence 动效 | `create_portal` / `portal_host` / `isolate_portals` 与 `use_presence`（可取消 `dom_fx` 定时器） |
+| render 后副作用 | `state_effect("name", deps) { ... }` |
+| 可释放资源副作用 | `state_resource(name = ..., deps = ..., cleanup = ..., action = ...)` |
+| 可测试 DOM 副作用 | `dom_fx`（`fx_focus`、`fx_flash`、`fx_log`、`fx_schedule_timer`、`fx_cancel_timer`） |
+| Context 动态作用域 | 原生 `effect val` + `with val`（如 `current_theme`、`current_density`、`current_filter`） |
+| 浏览器/服务能力 | 细粒度效应（`audit_log`、`confirm_prompt`、`clock`、`timer`、`current_operator`、`lab_api`） |
+| 测试替身 | 安装替代 effect handler |
 
-The goal is not API compatibility with React. The useful parts of its mental
-model are retained—plain functions, immutable state, stable keyed identity,
-and actions—while serialization and capability boundaries are made explicit.
+这里的目标不是 1:1 复刻 React API，而是保留它最有价值的心智模型（纯函数、不可变数据、稳定的 keyed identity 和 action），同时让序列化和能力边界显式化。
 
-## What component code looks like
+## 组件代码形态
 
-Element content is positional. Common attributes and events are flat labelled
-arguments, so call sites do not need an `attrs` or `children` wrapper:
+元素的主要内容保持第一个位置参数，常用属性和事件压平为 labelled arguments，无需嵌套 `attrs` 或 `children` 记录：
 
 ```koka
 val (Incident_local_state(expanded, draft), dispatch) =
@@ -101,43 +81,26 @@ article([
   button(
     if expanded then "Collapse" else "Expand",
     class = "button",
-    click = on_store_click(
-      "toggle-expanded",
-      action = Toggle_incident,
-      dispatch = dispatch)),
+    click = on_click("toggle-expanded") {
+      dispatch(Toggle_incident)
+    }),
   input_text(
     draft,
     class = "input incident-input",
-    input = on_store_input(
-      "draft-input",
-      action = Change_incident_draft,
-      dispatch = dispatch),
+    input = on_input("draft-input") fn(value) {
+      dispatch(Change_incident_draft(value))
+    },
     placeholder = "Local reply draft..."),
 ], key = "incident-" ++ iid.show, class = "incident-card")
 ```
 
-Public view components follow the same props rule as elements: one primary
-domain value stays positional, while callbacks and configuration are labelled.
-For example, Search exposes `on_input = ...`, `on_submit = ...`, and
-`on_select = ...`; it does not ask callers to manufacture raw DOM payloads or
-know which listener registry path the framework assigns.
+高层公开组件遵循同一 props 规则：一个主要领域值保持位置参数，回调与配置项使用 labelled arguments（如 `on_input = ...`、`on_submit = ...`、`on_select = ...`）。
 
-Component signatures use one application alias, `app_view`, instead of
-listing `hook_scope`, state-tree access, scheduled effects, and the listener
-registry in every view file. The alias hides runtime plumbing without weakening
-the type of the component body.
+可跨应用复用的通用组件对事件效应 `e` 保持多态（`react<e> vnode`），可以直接在 Node 命令行运行，也可以零适配器地嵌入任意浏览器应用。应用专属视图统一使用 `app_view` 别名，不必在每个文件展开 `hook_scope`、state tree、scheduled effects、listener registry 和 `portal`。
 
-A function call alone does not create component identity. A stateful reusable
-child is evaluated inside `component(...)` or `components(...)`; a persistent
-top-level feature establishes `feature_root(...)`. Pure view helpers can remain
-ordinary function calls because they do not need their own lifecycle.
+单纯的函数调用不会创建组件身份；带状态的子组件需要包在 `component(...)` / `components(...)` 内，页面级持久特性则建立 `feature_root(...)`。这些边界使用 Koka 的 trailing-lambda 语法（`feature_root("todo", key) { ... }`、`component("tasks", key) { ... }`），在视觉上就能与普通纯视图 helper 区分开。
 
-Component boundaries use Koka's trailing-lambda syntax—
-`feature_root("todo", key) { ... }` and `component("tasks", key) { ... }`—so
-lifecycle-bearing code is visually distinct from an ordinary view helper.
-Component props and element attributes remain flat labelled arguments.
-
-For repeated children, `components(...)` owns the keyed component boundary:
+对于列表子项，统一由 `components(...)` 托管 keyed 边界：
 
 ```koka
 fun incident_grid(lab : workflow_lab) : app_view vnode
@@ -150,11 +113,7 @@ fun incident_grid(lab : workflow_lab) : app_view vnode
     class = "incident-grid")
 ```
 
-This is more than a shorter `map`: the `group + key` pair determines the stable
-scope used by the child component's state, effects, and named listeners.
-
-An exported feature component owns its stable absolute root and still composes
-as a `vnode` expression:
+导出的特性组件自己持有绝对根路径，对外只返回 `vnode`，布局层无需接收或合并 runtime 四元组：
 
 ```koka
 pub fun todo_panel(
@@ -168,93 +127,44 @@ pub fun todo_panel(
   }
 ```
 
-Layouts therefore compose components as ordinary values, without receiving or
-merging runtime tuples:
-
-```koka
-section([
-  route_bar(item),
-  todo_panel(todo_panel_state_of(item)),
-  lab_panel(item),
-])
-```
-
-The default key preserves the normal singleton path `todo/panel`. Rendering a
-second instance gives it an independent component runtime scope:
+默认 `key = "panel"` 保持 `todo/panel` 路径；再渲染第二个实例时，只需传入不同的 `key` 即可隔离局部 store、effect、listener 与 DOM effect marker：
 
 ```koka
 todo_panel(todo_panel_state_of(item), key = "compact")
 ```
 
-That key isolates local stores, effects, listeners, and DOM effect markers.
-Domain data is still shared when both instances receive values derived from the
-same application model, just as two controlled React components can receive the
-same props. `feature_root(...)` installs opaque ambient identity, so descendants
-derive a sibling VDOM key with `feature_key()` and a DOM effect marker with
-`feature_marker(name)` without receiving `panel_key` props. The default instance
-keeps its established browser names; additional instances receive a
-group-prefixed name automatically.
+`feature_root(...)` 会安装不透明的 ambient identity，内部 helper 可通过 `feature_key()` 与 `feature_marker(name)` 派生局部 key 和 DOM marker，不必层层透传 `panel_key`。key 片段使用无碰撞 URI 编码。
 
-Key segments use collision-free URI encoding. Existing non-empty slugs and
-numeric IDs keep their established runtime paths. Snapshots created with the
-older ambiguous encoding for empty, underscore-leading, or reserved-character
-keys fall back to the component's initial value once; current application keys
-are unaffected.
+## 组件生命周期
 
-## Component lifecycle
+持久特性与普通 keyed 子组件刻意采用不同的卸载策略：
 
-Persistent features and ordinary keyed children deliberately have different
-unmount behavior:
-
-| Boundary | When it is not rendered | State policy |
+| 边界 | 未渲染时的条件 | 状态策略 |
 | --- | --- | --- |
-| `component(...)` / `components(...)` | its current feature still renders | release the child state branch |
-| `feature_root(...)` | the whole feature is absent | retain the feature snapshot |
-| `reset_feature(...)` | integration explicitly resets a feature | release the complete feature branch |
+| `component(...)` / `components(...)` | 所属 feature 仍在渲染 | 清理该子分支的状态、effect metadata 与 marker |
+| `feature_root(...)` | 整个 feature 未渲染 | 保留 snapshot，供 route 返回、HMR 与 reload 恢复 |
+| `reset_feature(...)` | 集成层显式重置 | 立即清理整棵 feature 分支 |
 
-Each rendered feature records which ordinary child scopes it visited. At the
-end of that feature render, old child markers that were not visited are swept
-together with their state and effect metadata. If the feature itself is not
-rendered—for example after changing routes—no sweep runs for it, so its state
-can still return after route navigation, HMR, or a reload.
+完整契约、marker 格式与 `ctl` 中断回退行为见 [组件生命周期与快照保留](docs/component-lifecycle.md)。
 
-This means filtering an item out of a still-mounted feature has normal unmount
-semantics and clears that item's local state. Domain reducers only remove
-domain entities; they do not reconstruct component paths for cleanup.
-
-The complete lifecycle contract, marker format, migration behavior, and usage
-guidance are documented in
-[`docs/component-lifecycle.md`](docs/component-lifecycle.md).
-
-Only the app integration boundary installs the runtime:
+整个应用只在集成边界安装一次 runtime 与 `portal_host`：
 
 ```koka
 run_component(
-  item,
   group = "app",
   key = "root",
-  render = fn(owner) render_layout(owner, results))
+  render = fn() {
+    portal_host {
+      val shell_node = render_layout(item, results)
+      val _dialog_portal = dialog_overlay(item)
+      shell_node
+    }
+  })
 ```
-
-The explicit `group + key` remains intentional. Unlike React, an ordinary Koka
-function call does not create a fiber identity that the runtime can recover
-implicitly across list reordering or hot replacement. Keeping feature roots
-absolute also preserves existing snapshot paths when a panel moves in the
-layout.
-
-The single runtime collects listeners and scheduled effects in component
-evaluation order (shell, active feature tree, then overlay). Components should
-not use cross-component effect ordering as a data dependency.
 
 ## Typed component stores
 
-Component-local state uses one reducer-backed store rather than several direct
-setters. A store combines:
-
-- a state type;
-- a serializable action type;
-- one pure update function;
-- one explicit recovery choice at the store definition.
+组件交互状态默认使用带 reducer 的 typed store，将状态类型、可序列化 action 类型、纯 reducer 与显式恢复策略放在一起定义：
 
 ```koka
 pub struct task_editor_state(editing : bool, draft : string)
@@ -289,19 +199,7 @@ pub val task_editor_store : store_spec<task_editor_state,task_editor_action> = r
   reduce = reduce_task_editor)
 ```
 
-Store definitions use labelled fields deliberately. `name` owns runtime
-identity, `action_codec` owns the observable wire action, and `reduce` is the
-pure transition. `replay` declares a bounded editor session: begin replaces an
-old session, repeated draft changes replace the same stable slot, and
-finish/cancel return to the call site's latest `initial` value.
-
-Use `snapshot_store(...)` when state cannot be safely represented by
-`Replay_start` / `Replay_replace(slot)` / `Replay_reset`. Counters, arbitrary
-toggle history, and accumulative collections normally keep an explicit state
-codec. The runtime never truncates arbitrary actions because doing so can
-change reducer semantics.
-
-The component-facing call mirrors React's reducer pair:
+无法安全用 `Replay_start` / `Replay_replace(slot)` / `Replay_reset` 压缩的状态（如计数器、累积列表、任意 toggle 历史）应使用 `snapshot_store(...)`。组件调用点只需要 `use_store`：
 
 ```koka
 val (Task_editor_state(editing, draft), dispatch) = use_store(
@@ -309,185 +207,90 @@ val (Task_editor_state(editing, draft), dispatch) = use_store(
   initial = Task_editor_state(False, item.title))
 ```
 
-Controls can emit typed store actions without manually reading or writing the
-runtime tree:
+在统一的 owner-free 事件回调中直接调用 `dispatch` 或 `set_*`：
 
 ```koka
 input_text(
   draft,
-  input = on_store_input(
-    "draft-input",
-    action = Change_draft,
-    dispatch = dispatch))
+  input = on_input("draft-input") fn(value) {
+    dispatch(Change_draft(value))
+  })
 
 button(
   "Expand",
-  click = on_store_click(
-    "toggle-expanded",
-    action = Toggle_incident,
-    dispatch = dispatch))
+  click = on_click("toggle-expanded") {
+    dispatch(Toggle_incident)
+  })
 ```
 
-The required codecs are defined once beside the store. They are not passed
-through every component call. Explicit scope/path/tree access is reserved for
-framework and testing code. See
-[`docs/store-recovery.md`](docs/store-recovery.md) for the recovery decision,
-replay modes, migration behavior, and complete examples.
+简单 UI 开关、tab、筛选词等不需要自定义 action codec 的场景，直接使用 `val (open, set_open) = use_local("open", False)` 即可自动接入 HMR snapshot。更多恢复策略细节见 [Typed store 恢复策略](docs/store-recovery.md)。
 
-Feature render and panel APIs return only `vnode`. The app boundary owns the
-runtime tree through `runtime_frame`, and one `run_component(...)` pass collects
-state, scheduled effects, and listeners for the full tree. Parent views also avoid inspecting child stores;
-state needed by a parent should be promoted to domain state instead of read
-back from a child's local cell.
-
-Simple named state primitives still exist for experiments, but new business
-components should prefer a typed store when state can be changed by user
-events. This keeps updates action-shaped, observable, and compatible with
-future agent-driven action/store tooling.
-
-When a domain action needs a current component value, the component puts that
-value into the serializable action. The domain workflow never looks the child
-store up by scope:
+当领域操作需要当前组件输入值时，将值放入可序列化的 domain action，并在同一闭包里先发送 domain action、再按条件推进本地 store（click 与 Enter 复用同一个 closure）：
 
 ```koka
-val save_edit = action_store_transition(
-  Save_task(draft),
-  dispatch = dispatch,
-  store_action = Finish_edit,
-  store = dispatch_editor,
-  store_when = draft != "")
+val save_edit = fn() {
+  dispatch_task(Save_task(draft))
+  if draft != "" then dispatch_editor(Finish_edit) else ()
+}
 
-button("Save", click = on_local_click("save-edit", save_edit))
+input_text(draft, enter = on_enter("save-edit", save_edit))
+button("Save", click = on_click("save-edit", save_edit))
 ```
 
-`action_store_transition(...)` is intentionally independent of the DOM event,
-so the same transition can be registered for both click and Enter. It always
-sends the complete domain action first. `store_when` controls only whether the
-single component-store action follows; it never suppresses the domain intent.
-The domain action remains complete enough for inspection, persistence, or a
-future agent to submit directly.
+选择规则与 observation 顺序契约见 [Domain 与 component-store transitions](docs/action-store-transitions.md)。
 
-Use this builder only for the repeated one-domain-action/one-store-action shape.
-Keep `on_local_*` for direct model updates, multiple local actions, or branching
-that cannot be stated as one `store_when` condition. See
-[`docs/action-store-transitions.md`](docs/action-store-transitions.md) for the
-decision guide, ordering contract, and complete examples.
+## Listener 标识与事件派发
 
-## Listener identity and event dispatch
-
-State and listener identity use stable component scopes. Listeners add an event
-kind and a semantic name, for example:
+所有事件统一通过 `on_click` / `on_input` / `on_enter` 注册到当前组件作用域：
 
 ```koka
-on_action_click("set-done", action = Set_filter("done"), dispatch = dispatch)
-on_action_input("change-query", action = Change_search_query, dispatch = dispatch)
-on_action_enter("add-task", action = Add_task, dispatch = dispatch)
-action_store_transition(Save_task(draft), dispatch = dispatch, store_action = Finish_edit, store = dispatch_editor, store_when = draft != "")
-on_local_input("draft-input", fn(value, owner) ...)
+on_click("set-done") { dispatch_filter(Set_filter("done")) }
+on_input("change-query") fn(q) { dispatch_search(Change_search_query(q)) }
+on_enter("add-task") { dispatch_task(Add_task(draft)) }
 ```
 
-When an event only sends a typed domain action, `on_action_click(...)` and
-`on_action_input(...)` / `on_action_enter(...)` keep the action constructor,
-semantic listener name, and dispatch function visible without repeating a
-forwarding closure in every element. `on_local_*` remains the escape hatch for
-handlers with custom branching or direct model updates.
+render 期间由 `run_event_registry(...)` 收集带类型的 Koka 回调，只向 VDOM 输出短 token，经 `render_node(...)` 序列化为 `data-k-click`、`data-k-input` 或 `data-k-enter`。JS 宿主只负责把 DOM 事件委托回当前 Koka registry；registry 会自动检测重复 id 与语义漂移。
 
-At render time `run_event_registry(...)` collects typed Koka callbacks and
-returns small listener tokens to the VDOM. `render_node(...)` serializes those
-tokens into `data-k-click`, `data-k-input`, or `data-k-enter`. The JavaScript
-host only delegates DOM events back to the current Koka registry.
+## Portal、Presence 动效与 keyed 增量补丁
 
-The registry reports duplicate listener ids and semantic drift. This makes
-conditional rendering safer without relying on listener call order.
+弹层与通知通过代数 `portal` 效应在应用根部的 `portal_host` 统一渲染：
 
-Store listeners are intentionally a narrower convenience layer:
+- `create_portal(id, layer, node)` 将 Modal、Drawer、Toast 提升出 `overflow: hidden` 祖先，放入常驻的 `__portal_overlays` 与 `__portal_toasts` 容器。
+- `isolate_portals { ... }` 在 `suspense` / `error_boundary` 内缓冲弹层，并在 `ctl` 中断时自动丢弃，避免出现残留 ghost modal。
+- `ui_modal` 与 `ui_drawer` 接收惰性 `body : () -> react<e> list<vnode>`，先发射自身 portal 再转发 `collect_portals(body)`，保证嵌套弹层严格叠在父弹层上方且 `Escape` 按 LIFO 逐层关闭。
+- `use_presence(open, duration_ms = ...)` 组合 `use_local`、`state_resource` 与可取消 `dom_fx` 定时器（`fx_schedule_timer` / `fx_cancel_timer`），在退出动画期间保持真实 DOM 节点和内容挂载，避免命令式 `cloneNode` 闪烁。
+- `explore/react/renderer.kk` 与 `runtime/inline/dom.js` 提供 keyed `sync-children` 补丁，增删或重排兄弟节点时不触碰静止节点，不打断正在播放的 CSS 动画。
 
-- `on_store_click(...)` emits one typed local action through the store dispatch;
-- `on_store_input(...)` converts the input string into one typed local action;
-- `on_action_*` dispatches typed domain actions and can still expose reducer
-  effects;
-- `action_store_transition(...)` builds one event-independent handler that
-  sends a domain action and then optionally one component-store action;
-- `on_local_*` remains available when an event needs custom component logic.
+## 可序列化 Action observation
 
-## Serializable action observation
-
-Domain actions and component-store actions now cross the same observation
-boundary. Each dispatch emits an `action_envelope` containing only serializable
-data:
+domain action 与 component-store action 共用同一条 `action_envelope` observation 流：
 
 ```koka
 Action_envelope(
-  source = "domain",       // or "component"
+  source = "domain",       // 或 "component"
   target = "todo/tasks/2",
   schema = "todo/task-action",
   version = 2,
   payload = "e")
 ```
 
-`source` describes ownership, `target` identifies the domain or component
-scope, and `schema + version + payload` are owned by the typed action codec. A
-single user event may emit more than one envelope. For example, starting a Todo
-edit emits the domain intent first and then the component editor-store action.
+observation 通过代数效应收集：测试使用 `capture_actions(...)`，浏览器宿主通过 `run_runtime_action_observed(...)` 记录同一条有序日志，不需观察的调用点使用 `run_runtime_action(...)`。它表示“已发送 intent”，不是通用 replay 引擎；需要重放的纯局部状态请显式选择 `replay_store(...)`。
 
-The observation point is an Algebraic Effect. `capture_actions(...)` gives
-tests and other hosts the ordered envelopes without coupling reducers to a
-logger. The browser runtime uses `run_runtime_action_observed(...)` to log the
-same stream, while `run_runtime_action(...)` deliberately handles and discards
-it for callers that do not need observation.
+## Snapshot、HMR 与页面刷新恢复
 
-This observation stream is an intent log, not a general replay engine. Dispatch
-is observed before the reducer/workflow runs, so an action remains visible even
-when confirmation rejects it. A component may explicitly choose
-`replay_store(...)`; that store persists only its own scoped pure actions and
-does not consume the observation stream. Replaying actions that invoke browser
-or service effects still needs a separate policy for permissions,
-deduplication, and recorded responses.
+runtime snapshot 顶层使用 `respo/runtime-snapshot|1` header，每条 entry 保留稳定 path、schema、version 和 payload：
 
-## State snapshots, HMR, and reloads
+- 兼容旧版无 header 四字段格式；
+- 未知或损坏的顶层版本安全回退为空树；
+- 单个损坏 entry 只跳过自身，不影响其他合法 entry；
+- `respo/effect` 仅作为 render metadata，不写入持久化快照；
+- `respo/component-scope` 跨 HMR 保留普通子组件归属关系，便于下一次 render 正确清理陈旧分支。
 
-The component runtime tree is encoded with a `respo/runtime-snapshot|1`
-top-level header followed by versioned `state_entry` values. The envelope
-version owns the transport format; every entry still owns its stable path,
-schema, version, and payload. Restore behavior is defensive:
+`src/main.js` 仍使用 `koka-respo:component-state:v1` localStorage key，在 `requestAnimationFrame` 中合并写入，并在以下时机同步 flush：新 runtime 接管前、Vite HMR dispose、以及 `pagehide`。这只是临时 UI 状态的尽力恢复机制，不替代业务数据持久化。
 
-- the decoder still accepts the legacy headerless four-field format;
-- unknown or malformed envelope versions safely restore an empty runtime tree;
-- a malformed entry is skipped without discarding other valid entries;
-- unknown schemas and unsupported versions fall back to the store's initial
-  value;
-- component state is restored only when its keyed scope and store schema still
-  match;
-- replay stores use `respo/replay:<action-schema>` entries and rebuild state
-  from the current `initial` plus decoded component actions;
-- `respo/component-scope` metadata preserves ordinary-child ownership across
-  HMR/reload so stale child branches can be swept on the next feature render.
+## 代数效应的价值边界
 
-`src/main.js` keeps using the existing
-`koka-respo:component-state:v1` localStorage key so legacy values remain
-discoverable; future wire-format evolution belongs to the snapshot envelope.
-Writes are coalesced with
-`requestAnimationFrame`, then flushed synchronously at the important
-boundaries:
-
-- before accepting a replacement Koka runtime;
-- during Vite HMR disposal;
-- on `pagehide`.
-
-The replacement runtime boots from that snapshot, so transient component state
-usually survives generated JavaScript replacement. A normal page load restores
-the last snapshot from `localStorage`.
-
-This is a best-effort development and recovery mechanism, not a persistence
-contract for domain data. Domain data should still have its own application
-storage and migration strategy.
-
-## Where Algebraic Effects help
-
-Algebraic Effects are most useful here as capability boundaries, not as a way
-to hide the component state tree.
-
-Browser or service operations can be declared directly:
+本仓库把代数效应主要用作**显式的能力与控制流边界**，而不是强行隐藏一切：
 
 ```koka
 pub effect fun confirm_action(message : string) : bool
@@ -495,86 +298,77 @@ pub effect fun wait_ms(delay : int) : ()
 pub effect val current_operator : string
 ```
 
-Reducers and workflows expose those requirements in their effect rows. The
-browser installs production handlers; tests install deterministic handlers for
-confirmation, time, network-like responses, audit, and context values. The
-business flow itself does not need a mock-specific rewrite.
+reducer 与 workflow 在 effect row 中显式声明所需能力。浏览器宿主安装生产 handler，测试在内存中安装确定性 handler（模拟确认、时间、接口响应、审计与 Context）。业务逻辑本身无需为 mock 重写。
 
-For local state, effects provide the runtime read/write capability, while the
-public component API remains `use_store` plus typed actions. Using effects
-alone would not solve identity, serialization, versioning, or HMR restoration;
-the typed store and snapshot layers handle those concerns.
+## JavaScript 边界
 
-## JavaScript boundary
+JS 层保持刻意克制，只负责：
 
-JavaScript remains intentionally thin:
+- DOM 事件委托；
+- DOM 挂载、属性补丁与 keyed `_sync_children`；
+- URL hash 读写；
+- snapshot 持久化与 Vite HMR 交接；
+- 浏览器独占能力（确认弹窗、时间戳、可取消定时器表）。
 
-- delegated DOM events;
-- DOM mounting and patch application;
-- hash reads and writes;
-- snapshot persistence and HMR hand-off;
-- browser-only capabilities such as confirmation and wall-clock access.
+视图描述、store reducer、registry 派发、状态树管理、diff 与 patch 规划全部留在 Koka 内部。
 
-View description, store reducers, registry dispatch, state-tree operations,
-diffing, and patch planning remain in Koka.
+## 仓库目录
 
-## Repository map
+- `app.kk`：精简的浏览器导出桥接入口。
+- `explore/react.kk`：唯一的作者导入入口，re-export `core`、`action`、`state` 和 `boundary`。
+- `explore/react/core.kk`：VDOM 类型与扁平元素构造器。
+- `explore/react/action.kk`：可序列化 action codec、envelope 与 observation 效应。
+- `explore/react/state.kk`：组件作用域、`use_local`、typed store、统一 listener、`dom_fx`、`use_presence`、effect 与生命周期。
+- `explore/react/boundary.kk`：基于 `ctl` 的 `suspense`、`error_boundary` 与代数 `portal` 边界（`portal_host`、`isolate_portals`）。
+- `explore/react/runtime.kk`：宿主使用的回调执行、effect 调度与 snapshot 传输。
+- `explore/react/inspection.kk`：测试与 devtools 使用的只读查询。
+- `explore/react/renderer.kk`：render、diff、keyed `sync-children` 与 patch 规划。
+- `ui/*`：Ant Design 风格可复用组件库（`theme`、`components`、`form`、`display`、`overlay`）。
+- `examples/first_component/*` 与 `examples/algebraic_effects/main.kk`：可独立运行的组件与代数效应示例。
+- `docs/*`：快速上手、API 速查、错误 cookbook、生命周期与恢复策略文档。
+- `demo/showcase.kk` 与 `demo/templates/*`：多页面展示站、Admin CRUD Console 与 Release Deployment Wizard。
+- `demo/*`：应用外壳、特性模块、action、store 与 workflow。
+- `demo/runtimeframe.kk`：在应用边界组合领域 model 与框架 runtime tree。
+- `demo/tests/*`：无浏览器 Koka 单元/集成测试与确定性 effect handler（见 [可测试性与测试示例指南](docs/testing.md)）。
+- `runtime/*`：仅包含 DOM 与系统 FFI（含 `_sync_children` 与可取消定时器表）。
+- `src/main.js`：Vite 宿主入口、事件桥、HMR 与 snapshot 持久化。
 
-- `app.kk`: small exported browser bridge.
-- `explore/react/core.kk`: VDOM types and flattened element constructors.
-- `explore/react/action.kk`: serializable action codecs, envelopes, and the
-  observation effect.
-- `explore/react/state.kk`: component scopes, typed stores, listeners, effects,
-  and lifecycle authoring.
-- `explore/react/runtime.kk`: host-only registered callback execution,
-  scheduled effects, and snapshot transport.
-- `explore/react/inspection.kk`: read-only VDOM/event-registry/runtime queries
-  for tests and devtools.
-- `explore/react/renderer.kk`: rendering, diffing, and patch planning.
-- `docs/quick-start.md` and `docs/component-authoring.md`: progressive
-  component tutorial and the compact preferred API.
-- `demo/*`: application shell, features, actions, stores, and workflows.
-- `demo/runtimeframe.kk`: pairs the domain model with the framework runtime tree
-  and runs render/action transitions at the app boundary.
-- `runtime/*`: DOM and system FFI only.
-- `src/main.js`: Vite host, event bridges, HMR, and snapshot persistence.
+推荐阅读顺序：
 
-Recommended reading order:
-
-1. `explore/react/core.kk`
-2. `explore/react/action.kk`
+1. `examples/first_component/component.kk`
+2. `explore/react/boundary.kk`
 3. `explore/react/state.kk`
-4. `demo/todo/state.kk`
-5. `demo/todo/view.kk`
-6. `demo/lab/state.kk`
-7. `demo/lab/view.kk`
-8. `demo/runtimeframe.kk`
-9. `app.kk` and `src/main.js`
+4. `ui/overlay.kk`
+5. `demo/templates/crud.kk`
+6. `demo/todo/state.kk` 与 `demo/todo/view.kk`
+7. `demo/runtimeframe.kk`
+8. `boilerplate/browserapp.kk`、`app.kk` 与 `src/main.js`
 
-## Run locally
+## 本地运行命令
 
-The project uses Yarn Berry and expects Koka to be available on `PATH`.
+仓库使用 Yarn Berry，并假设 `PATH` 中已安装 Koka：
 
 ```bash
+yarn example:first-component
 yarn dev
 yarn test:koka
+yarn check
 yarn build
 ```
 
-- `yarn dev` compiles Koka, then starts Vite.
-- `yarn test:koka` runs the Koka-side regression suite without a browser.
-- `yarn build` compiles Koka and performs the production Vite build.
+- `yarn example:first-component`：运行独立且可直接嵌入展示站的组件示例。
+- `yarn dev`：编译 Koka 并启动 Vite 开发服务器。
+- `yarn test:koka`：无浏览器运行全部 Koka 单元测试。
+- `yarn check`：执行作者导入边界检查、`example:first-component`、Koka 编译与 Vite 生产构建。
+- `yarn build`：编译 Koka 并执行 Vite 生产构建。
 
-## Takeaway
+## 小结
 
-The current experiment combines three ideas:
+这个实验把四个思路组合在一起：
 
-1. React-like plain function components and keyed identity.
-2. Reducer-backed, serializable local stores for component interaction.
-3. A shared serializable observation stream for domain and component actions.
-4. Algebraic Effects for explicit runtime and environment capabilities.
+1. React 式的纯函数组件与稳定的 keyed identity；
+2. 基于 reducer、可序列化、支持显式恢复策略的局部 store；
+3. 统一的 domain / component action observation 流；
+4. 用代数效应表达 `ctl` 控制流、Context、Portal 与可测试的宿主能力。
 
-The useful question is not whether this can reproduce React API-for-API. It is
-whether typed effects and serializable actions can make component boundaries,
-testing, hot replacement, and agent-driven state changes easier to reason
-about without making feature code noisy.
+比起逐项复刻 React API，更有价值的问题是：带类型的效应和可序列化 action，能否在不让业务代码变得繁琐的前提下，让组件边界、测试、热更新和状态演化更易于推理。
