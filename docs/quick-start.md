@@ -2,80 +2,74 @@
 
 # 中文
 
-第一条成功路径不是从 browser runtime 开始，而是运行一个真实组件：
+第一条成功路径是运行可独立执行、同时也能直接嵌入浏览器 showcase 的组件示例：
 
 ```bash
 yarn example:first-component
 ```
 
-命令会编译并执行 [示例组件](../examples/first_component/component.kk)，再在内存中触发一次注册的 click listener。成功输出在一屏内包含：
+该命令编译并执行 [examples/first_component/component.kk](../examples/first_component/component.kk)，展示 owner-free `react<e>` 组件、typed action 和状态更新输出。
 
-```text
-Initial UI: ... State: closed ... Show answer ...
-Typed action: Toggle_disclosure example/disclosure-action@1 payload=toggle
-Updated UI: ... State: open ... Hide answer ...
+再运行聚焦 `ctl` 代数效应的示例（Suspense、Error Boundary 与 `effect val` Context 局部覆盖）：
+
+```bash
+koka --target=jsnode --builddir=.koka-example --execute examples/algebraic_effects/main.kk
 ```
 
-这是教程唯一的实现来源；文档不再复制另一份 FAQ 代码。组件文件只使用：
+启动 Ant Design 风格的交互展示站（Home / Components / Effects / Templates：`Admin CRUD Console`、`Release Deployment Wizard` / Checks）：
+
+```bash
+yarn dev
+```
+
+普通组件只需要一个导入：
 
 ```koka
 import explore/react
 ```
 
-从该文件按顺序阅读四个概念即可：
+推荐使用顺序：
 
-1. `disclosure_action` 和 `disclosure_action_codec`：每个用户 intent 都是可序列化 typed action。
-2. `disclosure_store`：把 state、codec、reducer 与 snapshot recovery 放在一起。
-3. `use_store(..., initial = False)`：返回熟悉的 `(state, dispatch)` pair。
-4. `feature_root(...)` 和 `on_store_click(...)`：声明生命周期边界，并把点击发送为 `Toggle_disclosure`。
+1. **简单局部 UI 状态**：`val (open, set_open) = use_local("open", False)`
+2. **可观测 / 可回放状态**：`snapshot_store` / `replay_store` + `val (state, dispatch) = use_store(spec, initial = ...)`
+3. **统一事件绑定**：`on_click("name") { ... }`、`on_input("name") fn(v) { ... }`、`on_enter("name") { ... }`
+4. **控制流与弹层边界**：`suspense_with` / `transition_suspense` / `error_boundary`、`effect val` Context、`create_portal` / `portal_host` / `isolate_portals`
+5. **副作用与进退场动效**：`state_effect` / `state_resource` + `use_presence` + 可测试的 `dom_fx`（`fx_focus` / `fx_flash` / `fx_log` / `fx_schedule_timer` / `fx_cancel_timer`）
 
-[执行 host](../examples/first_component/main.kk) 故意单独放在 advanced integration 边界：它才导入 renderer、inspection、runtime 和 state helpers，用来渲染、查找 listener、运行 action、再次 render。普通组件无需导入这些模块。
-
-## 下一步
-
-- [Component author API](component-authoring.md)：一页内查看推荐 surface 和选择规则。
-- [Component 错误与诊断 cookbook](component-error-cookbook.md)：按 Koka 编译错误、框架边界和恢复诊断找到最小修复。
-- [Store recovery](store-recovery.md)：何时选择 snapshot_store 或 replay_store。
-- [Component lifecycle](component-lifecycle.md)：ordinary child 与 persistent feature 的清理/保留语义。
-- [Effect lifecycle](effect-lifecycle.md)：effect/resource 的 setup、cleanup 与 HMR 顺序。
-- [Action/store transitions](action-store-transitions.md)：同一事件如何协调 domain intent 与 component store。
+组件库实现见 `ui/*`（`theme`、`components`、`form`、`display`、`overlay`），更多细节见 [Component author API](component-authoring.md)。
 
 # English
 
-The first success path does not start with the browser runtime. Run one real component:
+Run the standalone (and directly embeddable) component example first:
 
 ```bash
 yarn example:first-component
 ```
 
-The command compiles and executes the [example component](../examples/first_component/component.kk), then triggers one registered click listener in memory. Its one-screen success output includes:
+Then run the algebraic-effects control-flow example (Suspense, Error Boundary, and nested `effect val` Context override):
 
-```text
-Initial UI: ... State: closed ... Show answer ...
-Typed action: Toggle_disclosure example/disclosure-action@1 payload=toggle
-Updated UI: ... State: open ... Hide answer ...
+```bash
+koka --target=jsnode --builddir=.koka-example --execute examples/algebraic_effects/main.kk
 ```
 
-This is the tutorial's only implementation source; the documentation no longer copies a second FAQ implementation. The component file uses only:
+Launch the Ant Design-inspired interactive showcase site (Home / Components / Effects / Templates: `Admin CRUD Console`, `Release Deployment Wizard` / Checks):
+
+```bash
+yarn dev
+```
+
+Ordinary components only need one import:
 
 ```koka
 import explore/react
 ```
 
-Read the file in this order to learn four concepts:
+Recommended learning order:
 
-1. `disclosure_action` and `disclosure_action_codec`: each user intent is a serializable typed action.
-2. `disclosure_store`: state, codec, reducer, and snapshot recovery belong together.
-3. `use_store(..., initial = False)`: returns the familiar `(state, dispatch)` pair.
-4. `feature_root(...)` and `on_store_click(...)`: declare the lifecycle boundary and send `Toggle_disclosure` for the click.
+1. **Simple local UI state**: `val (open, set_open) = use_local("open", False)`
+2. **Observable / replayable state**: `snapshot_store` / `replay_store` + `val (state, dispatch) = use_store(spec, initial = ...)`
+3. **Unified events**: `on_click("name") { ... }`, `on_input("name") fn(v) { ... }`, `on_enter("name") { ... }`
+4. **Control-flow & overlay boundaries**: `suspense_with` / `transition_suspense` / `error_boundary`, `effect val` Context, and `create_portal` / `portal_host` / `isolate_portals`
+5. **Effects & presence motion**: `state_effect` / `state_resource`, `use_presence`, and testable `dom_fx` (`fx_focus` / `fx_flash` / `fx_log` / `fx_schedule_timer` / `fx_cancel_timer`)
 
-The [executable host](../examples/first_component/main.kk) deliberately lives at the advanced-integration boundary. It alone imports renderer, inspection, runtime, and state helpers to render, find the listener, run the action, and render again. Ordinary components do not need those modules.
-
-## Next steps
-
-- [Component author API](component-authoring.md): recommended surface and selection rules on one page.
-- [Component error and diagnosis cookbook](component-error-cookbook.md): find minimal fixes by Koka error, framework boundary, or recovery symptom.
-- [Store recovery](store-recovery.md): when to choose snapshot_store or replay_store.
-- [Component lifecycle](component-lifecycle.md): cleanup/preservation semantics for ordinary children and persistent features.
-- [Effect lifecycle](effect-lifecycle.md): effect/resource setup, cleanup, and HMR order.
-- [Action/store transitions](action-store-transitions.md): coordinate a domain intent and component store in one event.
+Reusable widgets live under `ui/*` (`theme`, `components`, `form`, `display`, `overlay`). See the [Component author API](component-authoring.md) for the complete reference.

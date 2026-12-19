@@ -83,11 +83,9 @@ pub type disclosure_action
 
 ```koka
 button(
-  "Show answer",
-  click = on_store_click(
-    "toggle-disclosure",
-    action = Toggle_disclosure,
-    dispatch = dispatch))
+  if open then "Hide answer" else "Show answer",
+  class = "ui-btn ui-btn-primary",
+  click = on_click("toggle-disclosure") { dispatch(Toggle_disclosure) })
 ```
 
 如果名称在另一个模块定义，也同时检查上一节的 `pub`。可直接对照持续编译的 [示例 action 和 listener](../examples/first_component/component.kk)。
@@ -120,24 +118,19 @@ input_text(draft, class = "input", input = change_listener)
 
 ## 5. `use_store` 后函数的 effect row 不再匹配
 
-**症状：** 为组件显式写了一个过窄的返回 effect（例如只写 `<div>`），加入 `use_store`、`on_store_click`、`state_effect` 后 Koka 报 effect 不匹配或缺少 capability。
+**症状：** 为组件显式写了一个过窄的返回 effect（例如只写 `<div>`），加入 `use_store`、`on_click`、`state_effect` 后 Koka 报 effect 不匹配或缺少 capability。
 
-这不是要把 runtime tree 暴露给业务 view。store、listener 和 scheduled effect 都是 component 生命周期的一部分，函数签名需要使用应用或 feature 已声明的 view alias。可执行示例把复杂行集中在一个命名 alias：
+这不是要把 runtime tree 暴露给业务 view。store、listener、portal 和 scheduled effect 都是组件生命周期的一部分。可跨应用复用的通用组件使用多态别名 `react<e>`：
 
 ```koka
-pub alias disclosure_event_effect =
-  <action_observation,local_state_read,local_state_write>
-
-pub alias disclosure_view = component_effect<(),disclosure_event_effect>
-
-pub fun disclosure_panel(key : string = "panel") : disclosure_view vnode
+pub fun disclosure_panel<e::E>(key : string = "panel") : react<e> vnode
   feature_root("first-component", key) {
     val (open, dispatch) = use_store(disclosure_store, initial = False)
     // ...
   }
 ```
 
-在 app 内，通常直接复用应用已有的 `app_view` alias；不要在每个 helper 手写一条近似 effect row，也不要为了消除错误而移除 typed store 或 lifecycle boundary。先让私有 helper 的 effect 由其调用位置推导，只有跨模块公开的 component API 才给它一个稳定、命名的 view alias。
+在 app 内，需要读写领域 `app_store` 的视图直接复用 `app_view`；不要在每个 helper 手写一条近似 effect row，也不要为了消除错误而移除 typed store 或 lifecycle boundary。先让私有 helper 的 effect 由其调用位置推导，只有跨模块公开的 component API 才标注 `react<e>` 或 `app_view`。
 
 ## 6. reload/HMR 后状态回到 `initial`
 
@@ -176,6 +169,27 @@ div(components(
 ```
 
 单个 ordinary child 使用 `component(group, key) { ... }`；整个页面 feature 暂时离开 route 仍要保留 snapshot 时使用 `feature_root(group, key) { ... }`。不要手工拼 path，也不要用数组位置当 key。选择与清理语义见 [Component lifecycle](component-lifecycle.md)。
+
+## 8. 尾随 `{ ... }` block 与 named arguments 混用报错
+
+**症状：** 调用 `error_boundary`、`suspense_with`、`transition_suspense` 等带尾随 block 的函数时，将前置参数写成 named argument 会触发 Koka v3.2.3 语法错误。
+
+修复：将前置参数按位置传递，例如：
+
+```koka
+error_boundary(fn(err) p("caught:" ++ err.code)) {
+  guard_render(False, code = "E_BOOM", message = "boom")
+  p("unreachable")
+}
+```
+
+## 9. 嵌套 Portal 弹层被父弹层遮挡或 `Escape` 顺序相反
+
+**症状：** 在 Modal 中打开嵌套 Drawer（或在 Drawer 中打开嵌套 Modal），子弹层却渲染在父弹层下方，按 `Escape` 先关闭了父弹层。
+
+原因：Koka 对函数参数采用严格求值；若直接传 `body = [nested_drawer]`，子弹层会在父弹层发射 portal 之前就被求值。
+
+修复：将 `body` 设为惰性 thunk `() -> react<e> list<vnode>`，在组件内调用 `collect_portals(body)`，**先** `emit_portal` 父弹层，**再**转发 `nested_portals`。参考 [ui/overlay.kk](../ui/overlay.kk)。
 
 ## 何时报告框架问题
 
@@ -264,11 +278,9 @@ Use the same uppercase constructor in both event and codec code:
 
 ```koka
 button(
-  "Show answer",
-  click = on_store_click(
-    "toggle-disclosure",
-    action = Toggle_disclosure,
-    dispatch = dispatch))
+  if open then "Hide answer" else "Show answer",
+  class = "ui-btn ui-btn-primary",
+  click = on_click("toggle-disclosure") { dispatch(Toggle_disclosure) })
 ```
 
 When the name comes from another module, also check `pub` from the previous section. Compare the continuously compiled [example action and listener](../examples/first_component/component.kk).
@@ -301,24 +313,19 @@ Use `extra_attrs` or `extra_events` only for uncommon DOM capability. The full e
 
 ## 5. An effect row no longer matches after `use_store`
 
-**Symptom:** A component has an explicitly too-narrow return effect (for example only `<div>`), then adding `use_store`, `on_store_click`, or `state_effect` yields an effect mismatch or missing capability.
+**Symptom:** A component has an explicitly too-narrow return effect (for example only `<div>`), then adding `use_store`, `on_click`, or `state_effect` yields an effect mismatch or missing capability.
 
-This does not mean that a business view should expose the runtime tree. Stores, listeners, and scheduled effects are part of component lifecycle, so the signature must use an app or feature view alias already declared for that boundary. The executable example keeps the row in one named alias:
+This does not mean that a business view should expose the runtime tree. Stores, listeners, portals, and scheduled effects are part of component lifecycle. Reusable cross-app components use the owner-free polymorphic alias `react<e>`:
 
 ```koka
-pub alias disclosure_event_effect =
-  <action_observation,local_state_read,local_state_write>
-
-pub alias disclosure_view = component_effect<(),disclosure_event_effect>
-
-pub fun disclosure_panel(key : string = "panel") : disclosure_view vnode
+pub fun disclosure_panel<e::E>(key : string = "panel") : react<e> vnode
   feature_root("first-component", key) {
     val (open, dispatch) = use_store(disclosure_store, initial = False)
     // ...
   }
 ```
 
-Inside an app, normally reuse its existing `app_view` alias. Do not hand-write a nearly-correct effect row on every helper, and do not remove a typed store or lifecycle boundary just to silence the error. Let private helpers infer effects from their caller; give only an exported component API a stable named view alias.
+Inside an app, views that access domain `app_store` reuse `app_view`. Do not hand-write a nearly-correct effect row on every helper, and do not remove a typed store or lifecycle boundary just to silence the error. Let private helpers infer effects from their caller; annotate only exported component APIs with `react<e>` or `app_view`.
 
 ## 6. Local state returns to `initial` after reload or HMR
 
@@ -357,6 +364,27 @@ div(components(
 ```
 
 Use `component(group, key) { ... }` for one ordinary child. Use `feature_root(group, key) { ... }` when an entire page feature temporarily leaves a route but must retain its snapshot. Do not assemble paths by hand or use an array position as a key. See [Component lifecycle](component-lifecycle.md) for ownership and cleanup semantics.
+
+## 8. Mixing named arguments with a trailing `{ ... }` block
+
+**Symptom:** Passing named arguments before a trailing block on boundary helpers (`error_boundary`, `suspense_with`, `transition_suspense`) triggers a syntax error in Koka v3.2.3.
+
+Fix: pass preceding arguments positionally:
+
+```koka
+error_boundary(fn(err) p("caught:" ++ err.code)) {
+  guard_render(False, code = "E_BOOM", message = "boom")
+  p("unreachable")
+}
+```
+
+## 9. Nested Portal overlay renders behind its parent or closes out of order
+
+**Symptom:** Opening a nested Drawer inside a Modal (or a nested Modal inside a Drawer) renders the child behind the parent, and `Escape` dismisses the parent first.
+
+Cause: Koka evaluates function arguments eagerly; passing `body = [nested_drawer]` evaluates and emits the child portal before the parent emits its own portal.
+
+Fix: take a lazy thunk `body : () -> react<e> list<vnode>`, call `collect_portals(body)`, emit the parent portal **first**, and then forward `nested_portals`. See [ui/overlay.kk](../ui/overlay.kk).
 
 ## When to report a framework problem
 

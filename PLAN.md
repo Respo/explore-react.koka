@@ -25,13 +25,13 @@
 
 ### Component identity
 
-- app 集成层只运行一次 `run_component(owner, group = ..., key = ..., render = ...)`；
+- app 集成层只运行一次 `run_component(group = ..., key = ..., render = fn() portal_host { ... })`；
 - Todo、Lab、Effects 等可复用 feature component 自己持有 `feature_root(...)`，以 labelled `key` 隔离 local store、effect、listener 和 DOM marker，对外只返回 `vnode`；domain data 是否共享仍由传入 props 决定；全局 Dialog overlay 明确为 app-owned singleton，不暴露半完整的多实例 key；
 - 单个 child 边界由 `component(...)` 表达；
 - 列表统一使用 `components(items, group = ..., key = ..., render = ...)`；
 - 单个 component/feature boundary 使用 trailing-lambda block（`component(group, key) { ... }`），让带 lifecycle 的调用在语法上与普通 view helper 明显区分；
 - `feature_root(...)` 安装 opaque ambient identity；内部 helper 用 `feature_key()` / `feature_marker(name)` 派生 VDOM key 与 DOM marker，不再转发 `panel_key`；
-- `component_effect<s,e>` 在应用侧绑定为 `app_view`，view 不再展开 framework effect row；
+- 通用组件使用 owner-free `react<e>` 保持对事件效应 `e` 的多态，应用侧视图绑定为 `app_view`；
 - 业务组件不再手工拼装 listener/effect/store path；
 - state、effect 和 named listener 共享稳定的 keyed component scope。
 
@@ -53,24 +53,19 @@
 - replay policy 只提供 `Replay_start` / `Replay_replace(slot)` / `Replay_reset`，框架不通过截断任意 action 历史换取有界日志；
 - Todo editor 使用 replay recovery，Lab incident 继续使用 snapshot recovery，组件调用保持同一个 `use_store(...)` reducer pair；
 - store 与 codec 定义使用完整 labelled fields，使 runtime identity、recovery、action schema 与 reducer 职责在声明处清晰分组；
-- 组件调用收敛为 `(state, dispatch) = use_store(spec, initial = ...)`，对齐 React `useReducer`；
-- `on_store_click(...)` / `on_store_input(...)` 使用 labelled `action + dispatch` 直接发 typed action；
+- 组件调用收敛为 `(state, dispatch) = use_store(spec, initial = ...)`，对齐 React `useReducer`；简单 UI 状态可使用内置 HMR codec 的 `use_local(name, initial)`；
+- 事件统一通过 owner-free `on_click("name") { ... }` / `on_input("name") fn(v) { ... }` / `on_enter("name") { ... }` 绑定，不再保留分裂的 `on_store_*` / `on_action_*` / `on_local_*`；
 - binding record 与 `.current` / `.send` 不再暴露给业务 view；
 - domain reducer/workflow 不反查或写入 child store；需要当前 draft 等值时，由组件放进 serializable domain action；
 - Todo editor 与 Lab incident local state 已完成迁移；
 - codec、slot 和 tree 编解码不再出现在普通 view 调用点。
 
-### Typed domain-action listeners
+### Unified owner-free events
 
-- `on_action_click(...)` / `on_action_input(...)` / `on_action_enter(...)` 直接连接 typed action 与 feature dispatch；
-- `action_store_transition(...)` 表达“一个 domain action，然后按条件发送一个 component-store action”，并由 click/Enter 复用同一个 handler；
-- action、dispatch 使用 labelled arguments，在 element 调用点保持可读；
-- Todo、Lab、Route 已移除仅用于 `dispatch(action, owner)` 的一次性 closure；
-- Search 的 `on_input` / `on_submit` / `on_select` 与 Bridge 的 `on_select` callback props 已进入 typed registry，不再由 view 制造 raw listener payload；
+- `on_click` / `on_input` / `on_enter` 移除 `owner` 透传参数，直接通过代数效应触发 `set_*`、store `dispatch` 或领域 `app_store` / `emit_*`；
+- 同一事件需要先后提交 domain action 与条件 component-store action 时，复用同一个 closure 交给 `on_click` / `on_enter`，保持 `domain -> component` 的可观察顺序；
 - Search item 与 Bridge case 使用稳定业务 id，过滤或重排不会改变同一交互的 registry identity；
-- Todo 的开始/保存/取消编辑与 Lab 的发送回复已共享同一个 event-independent transition abstraction；domain action 保持完整，store action 顺序可观察；
-- `on_local_*` 只保留给直接 model 更新、多步更新、复杂分支或尚未 action 化的组件流程；
-- Todo、Lab、Route 迁移保留原 semantic name/path；Search、Bridge 则有意从 legacy raw payload 收敛到稳定 registry path。
+- 历史阶段曾使用 `action_store_transition` / `on_action_*` / `on_store_*` / `on_local_*`，已在 owner-free `react<e>` 收口中统一替换。
 
 ### Runtime ownership 与恢复
 
@@ -118,18 +113,24 @@ components(items, group = ..., key = ..., render = ...)
 
 snapshot_store(name = ..., state_codec = ..., action_codec = ..., reduce = ...)
 replay_store(name = ..., action_codec = ..., replay = ..., reduce = ...)
+use_local("name", initial)
 use_store(spec, initial = ...)
+use_presence(open, duration_ms = ...)
+suspense_with(fn(req) ...) { ... }
+transition_suspense(stale, fn(req) ...) { ... }
+error_boundary(fn(err) ...) { ... }
+create_portal(id, layer, node)
+isolate_portals { ... }
 state_effect("name", deps) { ... }
 state_resource(name = ..., deps = ..., cleanup = ..., action = ...)
-on_store_click(name, action = ..., dispatch = ...)
-on_store_input(name, action = ..., dispatch = ...)
-on_action_click(name, action = ..., dispatch = ...)
-on_action_input(name, action = ..., dispatch = ...)
-on_action_enter(name, action = ..., dispatch = ...)
-action_store_transition(action, dispatch = ..., store_action = ..., store = ..., store_when = ...)
-on_local_click(name, handler)
-on_local_input(name, handler)
-on_local_enter(name, handler)
+on_click("name") { ... }
+on_input("name") fn(value) { ... }
+on_enter("name") { ... }
+fx_focus(marker)
+fx_flash(marker, class_name)
+fx_log(message)
+fx_schedule_timer(key, delay_ms, payload)
+fx_cancel_timer(key)
 ```
 
 ### Runtime/testing inspection 使用
@@ -144,7 +145,8 @@ feature_dom_marker(group = ..., key = ..., name = ...)
 
 ### Framework/runtime 内部使用
 
-- `run_component(owner, group = ..., key = ..., render = ...)`，每棵 app tree 只安装一次；
+- `run_component(group = ..., key = ..., render = fn() portal_host { ... })`，每棵 app tree 只安装一次；
+- `portal_host { ... }`，统一托管永久 `__portal_overlays` 与 `__portal_toasts` 容器；
 - `reset_feature(group = ..., key = ...)`，由 integration lifecycle 清理持久 feature branch；
 - `state_entry`、`state_slot`、raw tree operations；
 - codec 编解码和 snapshot wire format；
@@ -222,3 +224,13 @@ issue、PR 及影响结论的进度更新统一使用中英双语：标题采用
 - 为兼容旧的 codec-at-call-site API 保留长期包袱；
 - 把 component snapshot 当作领域数据数据库；
 - 在 component/runtime ownership 稳定前做大规模 DOM 微优化。
+
+## 已完成：代数效应深化与 Ant Design 风格展示站重构
+
+1. **Owner-free `react<e>` 组合模型**：移除 `listener_registry<s,e>` 中的全局 owner 参数 `s`，新增 `use_local`（`bool`/`int`/`string` 内置 HMR codec）、`empty()` 与统一 `on_click` / `on_input` / `on_enter`，清理冗余 `on_local_*` / `on_action_*` / `on_store_*` / `action_store_transition`。`examples/first_component` 原样嵌入浏览器展示站运行。
+2. **真正的 `ctl` 代数效应边界（`explore/react/boundary.kk`）**：实现 `suspense` / `suspense_with` / `transition_suspense`（`ctl suspend`）、`error_boundary` / `guard_render` / `unwrap_render`（`ctl fail_render`），并用 `with finally` + `abort_feature_scope` 保护 `hook_scope` 不泄漏、不误扫未访问子组件；使用 `transition_suspense` 重写 `library/bridge.kk`。
+3. **细粒度 Host 效应与可测试 `dom_fx`**：将 `browser_host` 拆为 `audit_log`、`confirm_prompt`、`clock`、`timer`、`current_operator`、`lab_api`；新增 `app_store` 与 `dom_fx`（`fx_focus`/`fx_flash`/`fx_log`），所有视图不再直接依赖 `runtime/dom`。
+4. **复用 UI 组件库与 Ant Design 风格展示站**：新增 `ui/theme.kk`（`current_theme` / `current_density` 动态作用域）、`ui/components.kk`（Button/Tag/Badge/Progress/Descriptions/Result/Divider/Alert/Card/Stat/Skeleton/Empty/CodeBox/Tabs/Accordion/Counter）、`ui/form.kk`（Switch/Checkbox/Segmented/Radio/Input/TextArea/InputNumber/Select）、`ui/display.kk`（Breadcrumb/Steps/Pagination/Timeline）、`ui/overlay.kk`（Portal-powered Modal/Drawer/Popconfirm/Dropdown/Popover/ToastStack）、`examples/algebraic_effects/main.kk`，以及 Home / Components / Effects / Templates / Checks 多页面展示站。
+5. **Algebraic Portal 效应与复杂样板页**：在 `explore/react/boundary.kk` 新增 `portal` 效应、`create_portal`、`collect_portals`、`isolate_portals`（`ctl` 中断时自动丢弃缓冲弹层，防止 ghost modal）和 `portal_host`；更新 `runtime/inline/dom.js` 支持 LIFO 嵌套弹层 `Escape` 逐层关闭；新增 **Admin CRUD Console**（全局 CRUD + 分页筛选 + 抽屉编辑 + 嵌套转账/提权 Modal + Popconfirm + Toast）与 **Release Deployment Wizard**（多步表单 + Context 局部覆盖预览 + Modal 审批门禁 + Timeline/Result）。
+6. **声明式进退场 Presence 动效与嵌套弹层顺序修正**：在 `explore/react/state.kk` 中扩展 `dom_fx`（`fx_schedule_timer`/`fx_cancel_timer`），基于 `use_local` + `state_resource` + 可取消定时器实现 `use_presence`，让 Modal / Drawer / Popconfirm / Dropdown / Popover / Select / ToastStack 仅通过纯 `set-attr` 补丁保留真实 DOM 节点完成退出动画（替代 `cloneNode` 快照），并在中途重开时自动取消旧定时器；将 `ui_modal` / `ui_drawer` 的 `body` 改为惰性 `() -> react<e> list<vnode>` 并使用 `collect_portals` 保证父弹层严格先于嵌套弹层输出；修复 `.demo-box` / `.table-scroll` 裁剪及 `.ui-popover-card.ui-popover-top` CSS 层叠顺序问题。
+7. **Keyed `sync-children` 协调、旧版 Dialog 迁移与 AntD v5 动效曲线**：在 `runtime/inline/dom.js`、`runtime/dom.kk`、`explore/react/renderer.kk` 中新增 `sync-children` 补丁，彻底移除 `_clone_dialog_for_exit` / `data-k-dialog-dismiss`；让 `portal_host` 始终挂载 `__portal_overlays` 与 `__portal_toasts` 以消除开关弹层时的整页 `replace`；将 Alert / Prompt / Dialog / Drawer 迁移至 `use_presence` + `portal` 并缓存最后打开快照以防止退出期间内容丢失；在 `src/style.css` 对齐 Ant Design v5 的 zoom / slide / move 曲线并使用 `animation-fill-mode: both` 与 `will-change`。

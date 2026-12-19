@@ -4,8 +4,9 @@
 > intended for experimentation, not as a production-ready framework or starter.
 
 This repo explores a React-like component runtime in Koka, with Algebraic
-Effects used for browser capabilities, test substitution, component-local
-state, and event dispatch.
+Effects used for real non-local control flow (`ctl` Suspense & Error Boundary),
+dynamic Context (`effect val`), owner-free component composition (`react<e>`),
+testable `dom_fx` side effects, and fine-grained host capabilities.
 
 ## Start with component authoring
 
@@ -15,32 +16,25 @@ Ordinary components need one framework import:
 import explore/react
 ```
 
-This entry exposes elements, typed actions/stores, keyed lifecycle, and effects;
-advanced runtime, inspection, and renderer modules remain explicit host/test
-imports.
+This entry re-exports four modules: `core`, `action`, `state`, and `boundary`
+(advanced `runtime`, `inspection`, and `renderer` remain explicit host/test
+imports).
 
-Run the first component before opening the browser demo:
+Run the two standalone examples before opening the browser showcase:
 
 ```bash
 yarn example:first-component
+koka --target=jsnode --builddir=.koka-example --execute examples/algebraic_effects/main.kk
+yarn dev
 ```
 
-It compiles a public-authoring component, prints its initial render, sends one
-typed action, and prints the updated render. The [quick start](docs/quick-start.md)
-links to that compiled source instead of maintaining a second tutorial copy.
+Learn the normal path as five concepts:
 
-Learn the normal path as four tasks; runtime ownership and snapshot transport
-are advanced integration topics, not prerequisites:
-
-1. **Elements:** write ordinary view functions with positional content and
-   labelled attributes/events.
-2. **Keyed components:** add `component(...)` / `components(...)` only when a
-   child needs stable lifecycle identity.
-3. **Typed stores/actions:** define a serializable action and use
-   `(state, dispatch) = use_store(spec, initial = ...)`.
-4. **Effects:** use `state_effect(...)` for post-render work and
-   `state_resource(...)` for setup/cleanup lifecycles; keep browser/service
-   capabilities as explicit Koka effects.
+1. **Elements:** positional content + flat labelled attributes/events (`div`, `button`, `input_text`, `empty`, table/code/layout helpers).
+2. **Boundaries & Lifecycle:** `component(group, key) { ... }`, `components(...)`, and `feature_root(group, key) { ... }` protected by `with finally` against `ctl` aborts.
+3. **State & Events:** `use_local("name", initial)` for zero-boilerplate UI state (`bool`/`int`/`string` HMR codecs included), `use_store(spec, initial = ...)` for observable/replayable state, and unified owner-free `on_click` / `on_input` / `on_enter`.
+4. **Algebraic Control Flow:** `suspense` / `suspense_with` / `transition_suspense` (`ctl suspend`), `error_boundary` / `guard_render` (`ctl fail_render`), and native `effect val` Context (`current_theme`, `current_density`, `current_filter`).
+5. **Side Effects:** `state_effect` / `state_resource` with testable `dom_fx` (`fx_focus`, `fx_flash`, `fx_log`) and orthogonal host effects (`audit_log`, `confirm_prompt`, `clock`, `timer`, `current_operator`, `lab_api`).
 
 Start with the bilingual [component quick start](docs/quick-start.md), then use
 the [one-page component author API](docs/component-authoring.md) as the normal
@@ -69,18 +63,20 @@ JavaScript hot replacement or be restored from `localStorage`.
 
 | React idea | This repo in Koka |
 | --- | --- |
-| view function | a function returning an `app_view vnode` expression |
+| view function | a function returning a `react<e> vnode` (generic) or `app_view vnode` (app-level) expression |
 | keyed component instance | `component(...)` / `components(...)` |
 | reusable persistent feature | an exported component owns `feature_root(...)` and may expose labelled `key`; app singletons keep a fixed identity |
-| app runtime | one `run_component(...)` call at the integration boundary |
+| app runtime | one `run_component(group = ..., key = ..., render = ...)` call at the integration boundary, wrapped in `portal_host { ... }` |
+| simple local UI state | `(value, set_value) = use_local("name", initial)` (`bool`/`int`/`string` HMR codecs included) |
 | local reducer | `(state, dispatch) = use_store(spec, initial=...)` |
-| local dispatch | `dispatch(action)` or `on_store_*` |
-| app reducer/action | `on_action_click(...)` / `on_action_input(...)` / `on_action_enter(...)` |
-| domain + local transition | `action_store_transition(...)` reused by `on_local_click(...)` / `on_local_enter(...)` |
+| unified event binding | `on_click("name") { ... }` / `on_input("name") fn(v) { ... }` / `on_enter("name") { ... }` |
+| suspense & error boundary | `suspense_with` / `transition_suspense` (`ctl suspend`) & `error_boundary` (`ctl fail_render`) |
+| portals & presence motion | `create_portal` / `portal_host` / `isolate_portals` & `use_presence` (cancellable `dom_fx` timers) |
 | post-render effect | `state_effect("name", deps) { ... }` |
 | managed effect resource | `state_resource(name=..., deps=..., cleanup=..., action=...)` |
-| Context-like value | a Koka `val` effect |
-| browser/service capability | a Koka `fun` effect |
+| testable DOM side effects | `dom_fx` (`fx_focus`, `fx_flash`, `fx_log`, `fx_schedule_timer`, `fx_cancel_timer`) |
+| Context-like value | a Koka `effect val` + `with val` (e.g., `current_theme`, `current_density`, `current_filter`) |
+| browser/service capability | fine-grained Koka effects (`audit_log`, `confirm_prompt`, `clock`, `timer`, `current_operator`, `lab_api`) |
 | test double | an alternate effect handler |
 
 The goal is not API compatibility with React. The useful parts of its mental
@@ -101,17 +97,15 @@ article([
   button(
     if expanded then "Collapse" else "Expand",
     class = "button",
-    click = on_store_click(
-      "toggle-expanded",
-      action = Toggle_incident,
-      dispatch = dispatch)),
+    click = on_click("toggle-expanded") {
+      dispatch(Toggle_incident)
+    }),
   input_text(
     draft,
     class = "input incident-input",
-    input = on_store_input(
-      "draft-input",
-      action = Change_incident_draft,
-      dispatch = dispatch),
+    input = on_input("draft-input") fn(value) {
+      dispatch(Change_incident_draft(value))
+    },
     placeholder = "Local reply draft..."),
 ], key = "incident-" ++ iid.show, class = "incident-card")
 ```
@@ -122,10 +116,11 @@ For example, Search exposes `on_input = ...`, `on_submit = ...`, and
 `on_select = ...`; it does not ask callers to manufacture raw DOM payloads or
 know which listener registry path the framework assigns.
 
-Component signatures use one application alias, `app_view`, instead of
-listing `hook_scope`, state-tree access, scheduled effects, and the listener
-registry in every view file. The alias hides runtime plumbing without weakening
-the type of the component body.
+Generic reusable components stay polymorphic over their event effect `e`
+(`react<e> vnode`) so they run standalone in Node and embed directly in any app
+with zero adapters. App-specific views use one alias, `app_view`, instead of
+listing `hook_scope`, state-tree access, scheduled effects, the listener
+registry, and `portal` in every view file.
 
 A function call alone does not create component identity. A stateful reusable
 child is evaluated inside `component(...)` or `components(...)`; a persistent
@@ -226,14 +221,19 @@ The complete lifecycle contract, marker format, migration behavior, and usage
 guidance are documented in
 [`docs/component-lifecycle.md`](docs/component-lifecycle.md).
 
-Only the app integration boundary installs the runtime:
+Only the app integration boundary installs the runtime and portal host:
 
 ```koka
 run_component(
-  item,
   group = "app",
   key = "root",
-  render = fn(owner) render_layout(owner, results))
+  render = fn() {
+    portal_host {
+      val shell_node = render_layout(item, results)
+      val _dialog_portal = dialog_overlay(item)
+      shell_node
+    }
+  })
 ```
 
 The explicit `group + key` remains intentional. Unlike React, an ordinary Koka
@@ -309,23 +309,21 @@ val (Task_editor_state(editing, draft), dispatch) = use_store(
   initial = Task_editor_state(False, item.title))
 ```
 
-Controls can emit typed store actions without manually reading or writing the
-runtime tree:
+Controls emit typed store actions directly inside unified owner-free event
+callbacks without reading or writing the runtime tree:
 
 ```koka
 input_text(
   draft,
-  input = on_store_input(
-    "draft-input",
-    action = Change_draft,
-    dispatch = dispatch))
+  input = on_input("draft-input") fn(value) {
+    dispatch(Change_draft(value))
+  })
 
 button(
   "Expand",
-  click = on_store_click(
-    "toggle-expanded",
-    action = Toggle_incident,
-    dispatch = dispatch))
+  click = on_click("toggle-expanded") {
+    dispatch(Toggle_incident)
+  })
 ```
 
 The required codecs are defined once beside the store. They are not passed
@@ -336,61 +334,51 @@ replay modes, migration behavior, and complete examples.
 
 Feature render and panel APIs return only `vnode`. The app boundary owns the
 runtime tree through `runtime_frame`, and one `run_component(...)` pass collects
-state, scheduled effects, and listeners for the full tree. Parent views also avoid inspecting child stores;
-state needed by a parent should be promoted to domain state instead of read
-back from a child's local cell.
+state, scheduled effects, portals, and listeners for the full tree. Parent views
+also avoid inspecting child stores; state needed by a parent should be promoted
+to domain state instead of read back from a child's local cell.
 
-Simple named state primitives still exist for experiments, but new business
-components should prefer a typed store when state can be changed by user
-events. This keeps updates action-shaped, observable, and compatible with
-future agent-driven action/store tooling.
+For zero-boilerplate UI state (`bool`, `int`, `string`) that does not need a
+custom action codec, use `val (open, set_open) = use_local("open", False)` — it
+persists automatically across Vite HMR snapshots. When state changes represent
+observable/replayable business or editor actions, define a typed store with
+`snapshot_store(...)` or `replay_store(...)`.
 
 When a domain action needs a current component value, the component puts that
-value into the serializable action. The domain workflow never looks the child
-store up by scope:
+value into the serializable action and performs both updates in order inside
+the same event block. The domain workflow never looks the child store up by
+scope:
 
 ```koka
-val save_edit = action_store_transition(
-  Save_task(draft),
-  dispatch = dispatch,
-  store_action = Finish_edit,
-  store = dispatch_editor,
-  store_when = draft != "")
+val save_edit = fn() {
+  dispatch_task(Save_task(draft))
+  if draft != "" then dispatch_editor(Finish_edit) else ()
+}
 
-button("Save", click = on_local_click("save-edit", save_edit))
+input_text(draft, enter = on_enter("save-edit", save_edit))
+button("Save", click = on_click("save-edit", save_edit))
 ```
 
-`action_store_transition(...)` is intentionally independent of the DOM event,
-so the same transition can be registered for both click and Enter. It always
-sends the complete domain action first. `store_when` controls only whether the
-single component-store action follows; it never suppresses the domain intent.
-The domain action remains complete enough for inspection, persistence, or a
-future agent to submit directly.
-
-Use this builder only for the repeated one-domain-action/one-store-action shape.
-Keep `on_local_*` for direct model updates, multiple local actions, or branching
-that cannot be stated as one `store_when` condition. See
+Sharing a single `save_edit` closure keeps click and Enter aligned without a
+family of wrapper helpers. It always sends the complete domain action first; the
+`if` branch only guards the follow-up local store transition. See
 [`docs/action-store-transitions.md`](docs/action-store-transitions.md) for the
-decision guide, ordering contract, and complete examples.
+decision guide and ordering contract.
 
 ## Listener identity and event dispatch
 
 State and listener identity use stable component scopes. Listeners add an event
-kind and a semantic name, for example:
+kind and a semantic name through one unified owner-free surface:
 
 ```koka
-on_action_click("set-done", action = Set_filter("done"), dispatch = dispatch)
-on_action_input("change-query", action = Change_search_query, dispatch = dispatch)
-on_action_enter("add-task", action = Add_task, dispatch = dispatch)
-action_store_transition(Save_task(draft), dispatch = dispatch, store_action = Finish_edit, store = dispatch_editor, store_when = draft != "")
-on_local_input("draft-input", fn(value, owner) ...)
+on_click("set-done") { dispatch_filter(Set_filter("done")) }
+on_input("change-query") fn(q) { dispatch_search(Change_search_query(q)) }
+on_enter("add-task") { dispatch_task(Add_task(draft)) }
 ```
 
-When an event only sends a typed domain action, `on_action_click(...)` and
-`on_action_input(...)` / `on_action_enter(...)` keep the action constructor,
-semantic listener name, and dispatch function visible without repeating a
-forwarding closure in every element. `on_local_*` remains the escape hatch for
-handlers with custom branching or direct model updates.
+Because callbacks express domain writes through effects (such as `app_store` /
+`emit_*`) and local updates through `set_*` / store `dispatch`, components no
+longer thread `owner -> owner` forwarding closures through every element.
 
 At render time `run_event_registry(...)` collects typed Koka callbacks and
 returns small listener tokens to the VDOM. `render_node(...)` serializes those
@@ -400,15 +388,26 @@ host only delegates DOM events back to the current Koka registry.
 The registry reports duplicate listener ids and semantic drift. This makes
 conditional rendering safer without relying on listener call order.
 
-Store listeners are intentionally a narrower convenience layer:
+## Portals, Presence animations, and keyed patching
 
-- `on_store_click(...)` emits one typed local action through the store dispatch;
-- `on_store_input(...)` converts the input string into one typed local action;
-- `on_action_*` dispatches typed domain actions and can still expose reducer
-  effects;
-- `action_store_transition(...)` builds one event-independent handler that
-  sends a domain action and then optionally one component-store action;
-- `on_local_*` remains available when an event needs custom component logic.
+Overlays and notifications use an algebraic `portal` effect handled once at the
+app root by `portal_host`:
+
+- `create_portal(id, layer, node)` lifts Modals, Drawers, and Toasts out of
+  `overflow: hidden` ancestors into permanent `__portal_overlays` /
+  `__portal_toasts` containers.
+- `isolate_portals { ... }` buffers portals inside `suspense` /
+  `error_boundary` and discards them on `ctl` abort so no ghost overlay leaks.
+- `ui_modal` and `ui_drawer` accept a lazy `body : () -> react<e> list<vnode>`
+  and emit their own portal before forwarding `collect_portals(body)`, ensuring
+  nested overlays always stack above their parent with LIFO `Escape` dismissal.
+- `use_presence(open, duration_ms = ...)` combines `use_local`,
+  `state_resource`, and cancellable `dom_fx` timers (`fx_schedule_timer` /
+  `fx_cancel_timer`) so exiting overlays keep their live DOM node and content
+  mounted during CSS exit animations (no imperative `cloneNode` snapshots).
+- Keyed `sync-children` patches in `explore/react/renderer.kk` and
+  `runtime/inline/dom.js` insert, remove, and reorder keyed siblings without
+  recreating stationary DOM nodes or interrupting active CSS animations.
 
 ## Serializable action observation
 
@@ -521,48 +520,64 @@ diffing, and patch planning remain in Koka.
 ## Repository map
 
 - `app.kk`: small exported browser bridge.
+- `explore/react.kk`: single author import re-exporting `core`, `action`,
+  `state`, and `boundary`.
 - `explore/react/core.kk`: VDOM types and flattened element constructors.
 - `explore/react/action.kk`: serializable action codecs, envelopes, and the
   observation effect.
-- `explore/react/state.kk`: component scopes, typed stores, listeners, effects,
-  and lifecycle authoring.
+- `explore/react/state.kk`: component scopes, `use_local`, typed stores,
+  unified listeners, `dom_fx`, `use_presence`, effects, and lifecycle authoring.
+- `explore/react/boundary.kk`: `ctl`-based `suspense`, `error_boundary`, and
+  algebraic `portal` boundaries (`portal_host`, `isolate_portals`).
 - `explore/react/runtime.kk`: host-only registered callback execution,
   scheduled effects, and snapshot transport.
 - `explore/react/inspection.kk`: read-only VDOM/event-registry/runtime queries
   for tests and devtools.
-- `explore/react/renderer.kk`: rendering, diffing, and patch planning.
+- `explore/react/renderer.kk`: rendering, diffing, keyed `sync-children`, and
+  patch planning.
+- `ui/*`: Ant Design-inspired reusable component library (`theme`, `components`,
+  `form`, `display`, `overlay`).
+- `examples/first_component/*` and `examples/algebraic_effects/main.kk`:
+  runnable authoring and algebraic control-flow examples.
 - `docs/quick-start.md` and `docs/component-authoring.md`: progressive
   component tutorial and the compact preferred API.
+- `demo/showcase.kk` and `demo/templates/*`: multi-page showcase site, Admin
+  CRUD Console, and Release Deployment Wizard.
 - `demo/*`: application shell, features, actions, stores, and workflows.
 - `demo/runtimeframe.kk`: pairs the domain model with the framework runtime tree
   and runs render/action transitions at the app boundary.
-- `runtime/*`: DOM and system FFI only.
+- `runtime/*`: DOM and system FFI only (including keyed `_sync_children` and
+  cancellable timer registry).
 - `src/main.js`: Vite host, event bridges, HMR, and snapshot persistence.
 
 Recommended reading order:
 
-1. `explore/react/core.kk`
-2. `explore/react/action.kk`
+1. `examples/first_component/component.kk`
+2. `explore/react/boundary.kk`
 3. `explore/react/state.kk`
-4. `demo/todo/state.kk`
-5. `demo/todo/view.kk`
-6. `demo/lab/state.kk`
-7. `demo/lab/view.kk`
-8. `demo/runtimeframe.kk`
-9. `app.kk` and `src/main.js`
+4. `ui/overlay.kk`
+5. `demo/templates/crud.kk`
+6. `demo/todo/state.kk` and `demo/todo/view.kk`
+7. `demo/runtimeframe.kk`
+8. `boilerplate/browserapp.kk`, `app.kk`, and `src/main.js`
 
 ## Run locally
 
 The project uses Yarn Berry and expects Koka to be available on `PATH`.
 
 ```bash
+yarn example:first-component
 yarn dev
 yarn test:koka
+yarn check
 yarn build
 ```
 
+- `yarn example:first-component` runs the standalone owner-free component example.
 - `yarn dev` compiles Koka, then starts Vite.
 - `yarn test:koka` runs the Koka-side regression suite without a browser.
+- `yarn check` checks the author import boundary, runs `example:first-component`,
+  compiles Koka, and runs the production Vite build.
 - `yarn build` compiles Koka and performs the production Vite build.
 
 ## Takeaway
