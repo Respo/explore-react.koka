@@ -32,13 +32,6 @@ function _attach_events(rootId) {
 
     if (clickable instanceof HTMLElement) {
       const payload = String(clickable.dataset.kClick ?? "");
-
-      if (clickable.dataset.kDialogDismiss === "true") {
-        event.preventDefault();
-        _dispatch_dialog_dismiss(rootId, payload);
-        return;
-      }
-
       globalThis.__kokaDispatchClick?.(payload);
     }
   });
@@ -100,7 +93,7 @@ function _attach_events(rootId) {
     }
 
     event.preventDefault();
-    _dispatch_dialog_dismiss(rootId, payload);
+    globalThis.__kokaDispatchClick?.(payload);
   });
 
   window.addEventListener("hashchange", () => {
@@ -109,53 +102,74 @@ function _attach_events(rootId) {
 }
 
 function _active_dialog_shell(root) {
-  const shell = root.querySelector("[data-k-dialog-shell='true']");
-  return shell instanceof HTMLElement ? shell : null;
+  const shells = root.querySelectorAll("[data-k-dialog-shell='true']");
+  if (shells.length === 0) {
+    return null;
+  }
+  const top = shells[shells.length - 1];
+  return top instanceof HTMLElement ? top : null;
 }
 
-function _clone_dialog_for_exit(shell) {
-  const cloned = shell.cloneNode(true);
+function _reindex_kpath(el, newPath) {
+  if (!(el instanceof Element)) {
+    return;
+  }
+  el.setAttribute("data-kpath", newPath);
+  const children = el.children;
+  for (let i = 0; i < children.length; i++) {
+    _reindex_kpath(children[i], `${newPath}.${i}`);
+  }
+}
 
-  if (!(cloned instanceof HTMLElement)) {
+function _sync_children(rootId, path, planStr, newHtml) {
+  const parent = _node_at(rootId, path);
+
+  if (!(parent instanceof Element)) {
     return;
   }
 
-  cloned.classList.add("dialog-exit-ghost");
-  cloned
-    .querySelectorAll(
-      "[data-k-click],[data-k-input],[data-k-enter],[data-k-dialog-dismiss]",
-    )
-    .forEach((node) => {
-      if (node instanceof Element) {
-        node.removeAttribute("data-k-click");
-        node.removeAttribute("data-k-input");
-        node.removeAttribute("data-k-enter");
-        node.removeAttribute("data-k-dialog-dismiss");
+  const oldChildren = Array.from(parent.children);
+  const plan = planStr === "" ? [] : String(planStr).split(",");
+  const template = document.createElement("template");
+  template.innerHTML = String(newHtml || "");
+  const newNodes = Array.from(template.content.children);
+
+  let newCursor = 0;
+  const keptIndices = new Set();
+  const desired = [];
+
+  for (let j = 0; j < plan.length; j++) {
+    const token = plan[j];
+    if (token === "new") {
+      const created = newNodes[newCursor++];
+      if (created instanceof Element) {
+        desired.push({ node: created, reindex: false });
       }
-    });
-
-  document.body.appendChild(cloned);
-
-  window.requestAnimationFrame(() => {
-    window.requestAnimationFrame(() => {
-      cloned.classList.add("dialog-exit-ghost-leaving");
-    });
-  });
-
-  window.setTimeout(() => {
-    cloned.remove();
-  }, 280);
-}
-
-function _dispatch_dialog_dismiss(rootId, payload) {
-  const root = _root_of(rootId);
-  const shell = _active_dialog_shell(root);
-
-  if (shell instanceof HTMLElement) {
-    _clone_dialog_for_exit(shell);
+    } else {
+      const oldIdx = Number(token);
+      if (Number.isInteger(oldIdx) && oldIdx >= 0 && oldIdx < oldChildren.length) {
+        keptIndices.add(oldIdx);
+        desired.push({ node: oldChildren[oldIdx], reindex: oldIdx !== j });
+      }
+    }
   }
 
-  globalThis.__kokaDispatchClick?.(payload);
+  for (let i = 0; i < oldChildren.length; i++) {
+    if (!keptIndices.has(i)) {
+      oldChildren[i].remove();
+    }
+  }
+
+  for (let j = 0; j < desired.length; j++) {
+    const entry = desired[j];
+    const currentAt = parent.children[j] ?? null;
+    if (currentAt !== entry.node) {
+      parent.insertBefore(entry.node, currentAt);
+    }
+    if (entry.reindex) {
+      _reindex_kpath(entry.node, `${path}.${j}`);
+    }
+  }
 }
 
 function _patch_html(rootId, path, html) {
@@ -304,6 +318,30 @@ function _browser_confirm(message) {
 
 function _browser_log(message) {
   console.log(message);
+}
+
+const _active_timers = new Map();
+
+function _browser_schedule_timer(timerKey, delayMs, payload) {
+  _browser_cancel_timer(timerKey);
+  const key = String(timerKey);
+  const handle = window.setTimeout(
+    () => {
+      _active_timers.delete(key);
+      globalThis.__kokaDispatchClick?.(String(payload));
+    },
+    Number(delayMs) || 0,
+  );
+  _active_timers.set(key, handle);
+}
+
+function _browser_cancel_timer(timerKey) {
+  const key = String(timerKey);
+  const existing = _active_timers.get(key);
+  if (existing !== undefined) {
+    window.clearTimeout(existing);
+    _active_timers.delete(key);
+  }
 }
 
 function _browser_schedule_click(payload, delay) {

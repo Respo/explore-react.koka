@@ -5,3 +5,4 @@ module explore/react
 pub import explore/react/core
 pub import explore/react/action
 pub import explore/react/state
+pub import explore/react/boundary

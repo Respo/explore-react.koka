@@ -18,6 +18,9 @@ pub extern patch_attr(root_id : string, path : string, attr_name : string, attr_
 pub extern clear_attr(root_id : string, path : string, attr_name : string) : io ()
   js "_clear_attr"
 
+pub extern sync_children(root_id : string, path : string, plan : string, html : string) : io ()
+  js "_sync_children"
+
 pub extern sync_input(root_id : string, field_name : string, value : string) : io ()
   js "_sync_input"
 
@@ -44,6 +47,12 @@ pub extern browser_log(message : string) : ()
 
 pub extern browser_schedule_click(payload : string, delay : int) : ()
   js "_browser_schedule_click"
+
+pub extern browser_schedule_timer(timer_key : string, delay_ms : int, payload : string) : ()
+  js "_browser_schedule_timer"
+
+pub extern browser_cancel_timer(timer_key : string) : ()
+  js "_browser_cancel_timer"
 
 pub extern html_escape(text : string) : string
   js "_html_escape"
