@@ -217,10 +217,11 @@ pub fun crud_template_flow_test() : <div> test_result
 | [demo/tests/support.kk](../demo/tests/support.kk) | 确定性 host effect handler（`with_test_browser`、`capture_waits`、`capture_workflow`、`capture_bridge`、`capture_audits`）与状态检查辅助 |
 | [demo/tests/appharness.kk](../demo/tests/appharness.kk) | 整应用无浏览器测试驱动（`app_harness`、`app_harness_click_payload`、`app_harness_input_channel`、`button_payload_by_text`） |
 | [demo/tests/basics.kk](../demo/tests/basics.kk) | 基础 VDOM、route 与核心工具测试 |
-| [demo/tests/statecases.kk](../demo/tests/statecases.kk) | 状态树路径、key canonicalization、生命周期 sweep、`respo/runtime-snapshot|1` 与 `effect_runtime_execution_test` |
+| [demo/tests/statecases.kk](../demo/tests/statecases.kk) | 状态树路径、key canonicalization、生命周期 sweep、`respo/runtime-snapshot\|1` 与 `effect_runtime_execution_test` |
 | [demo/tests/todocases.kk](../demo/tests/todocases.kk) | Todo replay store、snapshot 恢复、统一 `action_envelope` 顺序与 diff patch 测试 |
 | [demo/tests/labcases.kk](../demo/tests/labcases.kk) | Lab 多实例 `key` 隔离、回调 props 类型化注册与 workflow 审计/等待测试 |
 | [demo/tests/searchcases.kk](../demo/tests/searchcases.kk) | Search 防抖自动定时器、过期结果忽略、超时恢复与 stale-while-revalidate 测试 |
 | [demo/tests/dialogcases.kk](../demo/tests/dialogcases.kk) | Alert / Prompt / Dialog / Drawer 校验、聚焦 effect 与 `reset_feature` 清理测试 |
 | [demo/tests/boundarycases.kk](../demo/tests/boundarycases.kk) | `use_local` 快照、跨应用嵌入、嵌套 Suspense、`transition_suspense`、`ctl` scope unwind、Error Boundary、Context 覆盖与 `dom_fx` 内存拦截 |
 | [demo/tests/uicases.kk](../demo/tests/uicases.kk) | Portal 提升/顺序/异常隔离、惰性嵌套顺序、keyed `sync-children`、`use_presence` 退出与重开取消定时器、Dialog 内容保留及 CRUD / Wizard 样板流 |
+| [demo/tests/workflowcases.kk](../demo/tests/workflowcases.kk) | 可恢复 `ctl` 弹层协程（`user_dialog`）、结构化异步协程（`async_task` / `switch_latest_task` / `on_async_cancel`）、跨路由 Presence 退场收尾、`textarea` 补丁、ARIA 与退场 `inert` 测试 |

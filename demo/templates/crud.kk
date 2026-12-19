@@ -148,9 +148,26 @@ fun inspect_member_drawer(
         val (draft_region, set_draft_region) = use_local("draft-region", m.region)
         val (draft_quota, set_draft_quota) = use_local("draft-quota", m.quota)
         val (draft_enabled, set_draft_enabled) = use_local("draft-enabled", m.enabled)
+        val (was_open, set_was_open) = use_local("was-open", False)
         val (transfer_open, set_transfer_open) = use_local("transfer-open", False)
         val (transfer_role, set_transfer_role) = use_local("transfer-role", "Admin")
         val (transfer_reason, set_transfer_reason) = use_local("transfer-reason", "")
+        val fresh_open = open && not(was_open)
+        if fresh_open then {
+          set_was_open(True)
+          if draft_name != m.name then set_draft_name(m.name) else ()
+          if draft_role != m.role then set_draft_role(m.role) else ()
+          if draft_region != m.region then set_draft_region(m.region) else ()
+          if draft_quota != m.quota then set_draft_quota(m.quota) else ()
+          if draft_enabled != m.enabled then set_draft_enabled(m.enabled) else ()
+        } else if not(open) && was_open then {
+          set_was_open(False)
+        } else ()
+        val eff_name = if fresh_open then m.name else draft_name
+        val eff_role = if fresh_open then m.role else draft_role
+        val eff_region = if fresh_open then m.region else draft_region
+        val eff_quota = if fresh_open then m.quota else draft_quota
+        val eff_enabled = if fresh_open then m.enabled else draft_enabled
         ui_drawer(
           "crud-inspect-" ++ mid.show,
           open = open,
@@ -167,19 +184,19 @@ fun inspect_member_drawer(
               Desc_item("Member ID", "#" ++ mid.show),
             ], columns = 2),
             ui_divider("Edit Profile"),
-            ui_input_field("edit-name-" ++ mid.show, "Full Name", draft_name, on_change = fn(v) set_draft_name(v)),
+            ui_input_field("edit-name-" ++ mid.show, "Full Name", eff_name, on_change = fn(v) set_draft_name(v)),
             div([
               div([
                 span("Role", class = "ui-field-label"),
-                ui_select("edit-role-" ++ mid.show, role_options(), draft_role, on_change = fn(v) set_draft_role(v)),
+                ui_select("edit-role-" ++ mid.show, role_options(), eff_role, on_change = fn(v) set_draft_role(v)),
               ], class = "ui-field"),
               div([
                 span("Region", class = "ui-field-label"),
-                ui_select("edit-region-" ++ mid.show, region_options(), draft_region, on_change = fn(v) set_draft_region(v)),
+                ui_select("edit-region-" ++ mid.show, region_options(), eff_region, on_change = fn(v) set_draft_region(v)),
               ], class = "ui-field"),
             ], class = "preview-grid"),
-            ui_input_number("edit-quota-" ++ mid.show, "Resource Quota (%)", draft_quota, min_val = 0, max_val = 100, step = 5, on_change = fn(v) set_draft_quota(v)),
-            ui_switch("edit-enabled-" ++ mid.show, draft_enabled, if draft_enabled then "Account Enabled" else "Account Paused", on_toggle = fn() set_draft_enabled(not(draft_enabled))),
+            ui_input_number("edit-quota-" ++ mid.show, "Resource Quota (%)", eff_quota, min_val = 0, max_val = 100, step = 5, on_change = fn(v) set_draft_quota(v)),
+            ui_switch("edit-enabled-" ++ mid.show, eff_enabled, if eff_enabled then "Account Enabled" else "Account Paused", on_toggle = fn() set_draft_enabled(not(eff_enabled))),
             ui_divider("Privileged Actions"),
             ui_button("Transfer / Escalate Role (Nested Modal)", variant = "dashed", click = on_click("open-transfer") { set_transfer_open(True) }),
             // Nested Portal Modal constructed strictly INSIDE the Drawer body thunk!
@@ -213,8 +230,8 @@ fun inspect_member_drawer(
             ui_button("Close", click = on_click("drawer-cancel") { if open then on_close() else () }),
             ui_button("Save Changes", variant = "primary", click = on_click("drawer-save") {
               if open then {
-                val next_name = if trim(draft_name) == "" then m.name else trim(draft_name)
-                emit_directory(Update_member(mid, next_name, draft_role, draft_region, draft_quota, draft_enabled))
+                val next_name = if trim(eff_name) == "" then m.name else trim(eff_name)
+                emit_directory(Update_member(mid, next_name, eff_role, eff_region, eff_quota, eff_enabled))
                 on_close()
               } else ()
             }),
