@@ -126,6 +126,8 @@ chrome-devtools take_screenshot --fullPage --filePath .tmp-devtools-full.png
 - `wait_ms` 这类 timer 效果，用 handler 记录延迟值，做“立即完成”的快速测试。
 - 浏览器测试只验证桥接、真实 DOM patch 和端到端交互链路。
 
+完整的可测试性模式与仓库真实用例见 `docs/testing.md`。
+
 ## 新增 Demo 的推荐步骤
 
 现在仓库已经开始有顶层 route，后续加新 demo 建议按这个顺序：

@@ -37,6 +37,7 @@ yarn dev
 - [Effect 与 Presence 生命周期](docs/effect-lifecycle.md)
 - [Typed store 恢复策略](docs/store-recovery.md)
 - [Domain 与 component-store transitions](docs/action-store-transitions.md)
+- [可测试性与测试示例指南](docs/testing.md)
 
 当前设计刻意区分两类状态：
 
@@ -328,6 +329,7 @@ JS 层保持刻意克制，只负责：
 - `demo/showcase.kk` 与 `demo/templates/*`：多页面展示站、Admin CRUD Console 与 Release Deployment Wizard。
 - `demo/*`：应用外壳、特性模块、action、store 与 workflow。
 - `demo/runtimeframe.kk`：在应用边界组合领域 model 与框架 runtime tree。
+- `demo/tests/*`：无浏览器 Koka 单元/集成测试与确定性 effect handler（见 [可测试性与测试示例指南](docs/testing.md)）。
 - `runtime/*`：仅包含 DOM 与系统 FFI（含 `_sync_children` 与可取消定时器表）。
 - `src/main.js`：Vite 宿主入口、事件桥、HMR 与 snapshot 持久化。
 

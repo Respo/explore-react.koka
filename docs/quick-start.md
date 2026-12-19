@@ -34,4 +34,4 @@ import explore/react
 4. **控制流与弹层边界**：`suspense_with` / `transition_suspense` / `error_boundary`、`effect val` Context、`create_portal` / `portal_host` / `isolate_portals`
 5. **副作用与进退场动效**：`state_effect` / `state_resource` + `use_presence` + 可测试的 `dom_fx`（`fx_focus` / `fx_flash` / `fx_log` / `fx_schedule_timer` / `fx_cancel_timer`）
 
-组件库实现见 `ui/*`（`theme`、`components`、`form`、`display`、`overlay`），更多细节见 [Component author API](component-authoring.md)。
+组件库实现见 `ui/*`（`theme`、`components`、`form`、`display`、`overlay`），更多细节见 [Component author API](component-authoring.md)，无浏览器测试写法与示例见 [可测试性与测试示例指南](testing.md)。
