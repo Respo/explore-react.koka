@@ -64,6 +64,9 @@ pub fun dispatch_lab_action(action : lab_action, owner : model) : <action_observ
     Search_for(query) -> pick_search_case(owner, query)
     Send_reply(incident_id, message) -> send_reply(owner, incident_id, message)
 
+pub fun emit_lab(action : lab_action) : <action_observation,app_store,lab_action_effect,div> ()
+  write_model(dispatch_lab_action(action, read_model()))
+
 fun decode_lab_action(payload : string) : <div> maybe<lab_action>
   if payload == "lab-load" then
     Just(Load_board)

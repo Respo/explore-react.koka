@@ -53,7 +53,11 @@ function disposeRuntime() {
 
 function installBridges() {
   window.__kokaDispatchClick = (payload) => {
+    const previousHash = window.location.hash;
     runtime.dispatchClick(payload);
+    if (window.location.hash !== previousHash) {
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
     scheduleSnapshotSave();
   };
   window.__kokaDispatchInput = (channel, value) => {
@@ -61,7 +65,11 @@ function installBridges() {
     scheduleSnapshotSave();
   };
   window.__kokaDispatchRoute = (routeName) => {
+    const previousHash = window.location.hash;
     runtime.dispatchRoute(routeName);
+    if (window.location.hash !== previousHash) {
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
     scheduleSnapshotSave();
   };
 }

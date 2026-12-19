@@ -39,4 +39,18 @@ pub fun initial_model() : model
     "Ready: Koka owns components, state, and diff/patch.",
     "overview",
     initial_lab(),
-    initial_dialog_demo("No overlay interaction yet."))
+    initial_dialog_demo("No overlay interaction yet."),
+    "light",
+    "comfortable",
+    Nil,
+    [
+      Directory_member(1, "Lin Chen", "lin@respo.dev", "Admin", "ap-sg", 82, True),
+      Directory_member(2, "Maya Patel", "maya@respo.dev", "Engineer", "us-east", 64, True),
+      Directory_member(3, "Jonas Weber", "jonas@respo.dev", "Operator", "eu-west", 45, True),
+      Directory_member(4, "Hana Sato", "hana@respo.dev", "Engineer", "ap-sg", 91, True),
+      Directory_member(5, "Noah Brooks", "noah@respo.dev", "Operator", "us-east", 38, False),
+      Directory_member(6, "Clara Rossi", "clara@respo.dev", "Admin", "eu-west", 73, True),
+    ],
+    7,
+    Nil,
+    1)
