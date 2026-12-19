@@ -1,5 +1,6 @@
 module demo/view
 
+import demo/corodemo
 import demo/dialogs
 import demo/model
 import demo/tests/support
@@ -29,6 +30,7 @@ pub fun render_app_with_runtime(previous_item : maybe<model>, item : model, resu
       portal_host {
         val shell_node = render_layout(item, results)
         val _dialog_portal = dialog_overlay(item)
+        val _coro_portal = coro_dialog_overlay(item)
         shell_node
       }
     })

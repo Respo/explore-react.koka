@@ -9,6 +9,7 @@ import demo/tests/statecases
 import demo/tests/todocases
 import demo/tests/labcases
 import demo/tests/uicases
+import demo/tests/workflowcases
 
 pub fun demo_test_results() : <div> list<test_result>
   [
@@ -102,6 +103,15 @@ pub fun demo_test_results() : <div> list<test_result>
     nested_modal_drawer_dom_order_test(),
     portal_keyed_sync_no_root_replace_test(),
     dialog_overlay_presence_preserves_content_test(),
+    dialog_coroutine_two_step_resume_test(),
+    dialog_coroutine_scripted_and_cancel_test(),
+    async_coroutine_two_stage_and_mock_test(),
+    async_coroutine_switch_latest_unwinds_finally_test(),
+    coro_dialog_overlay_renders_portal_test(),
+    textarea_value_patch_no_replace_test(),
+    table_direct_tr_falls_back_to_replace_test(),
+    inner_suspense_preserves_unvisited_child_state_test(),
+    overlay_aria_and_exit_inert_test(),
   ]
 
 pub fun dom_fx_test_result() : io test_result

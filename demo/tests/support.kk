@@ -63,8 +63,14 @@ pub fun with_test_browser_host<a,e>(confirm_result : bool, stamp : string, actio
     fun post_lab_reply(_incident_id, message) message
   action()
 
-pub fun with_test_browser<a,e>(confirm_result : bool, stamp : string, action : () -> <browser_host,request_bridge_resource|e> a) : e a
+pub fun with_test_browser<a,e>(confirm_result : bool, stamp : string, action : () -> <browser_host,request_bridge_resource,coroutine_host|e> a) : e a
   with fun request_bridge_resource(_payload, _delay) ()
+  with handler
+    fun launch_dialog_flow(_flow) ()
+    fun respond_dialog_confirm(_accepted) ()
+    fun respond_dialog_prompt(_answer) ()
+    fun dismiss_dialog_flow() ()
+    fun launch_async_task(_channel, _flow) ()
   with_test_browser_host(confirm_result, stamp, action)
 
 pub fun capture_waits(action : () -> <timer|e> string) : e (string, list<int>)
@@ -94,7 +100,7 @@ pub fun capture_audits(action : () -> <audit_log|e> model) : e (model, list<stri
   with fun audit(message) audits := Cons(message, audits)
   action()
 
-pub fun capture_bridge<a,e>(action : () -> <action_observation,browser_host,request_bridge_resource|e> a) : e (a, list<string>, list<string>)
+pub fun capture_bridge<a,e>(action : () -> <action_observation,browser_host,request_bridge_resource,coroutine_host|e> a) : e (a, list<string>, list<string>)
   var requests := Nil
   var audits := Nil
   with return(result) (result, requests, audits)
@@ -106,6 +112,12 @@ pub fun capture_bridge<a,e>(action : () -> <action_observation,browser_host,requ
   with handler
     fun fetch_lab_snapshot() mock_lab_snapshot()
     fun post_lab_reply(incident_id, message) mock_lab_reply(incident_id, message)
+  with handler
+    fun launch_dialog_flow(_flow) ()
+    fun respond_dialog_confirm(_accepted) ()
+    fun respond_dialog_prompt(_answer) ()
+    fun dismiss_dialog_flow() ()
+    fun launch_async_task(_channel, _flow) ()
   with fun request_bridge_resource(payload, delay) requests := Cons(payload ++ "@" ++ delay.show, requests)
   with fun observe_action(_envelope) ()
   action()
@@ -265,7 +277,7 @@ pub fun harness_fire_named_click(
   h : component_harness,
   semantic_name : string,
   render_fn : (runtime_frame) -> <div> component_harness
-) : <browser_host,request_bridge_resource,div> component_harness
+) : <browser_host,request_bridge_resource,coroutine_host,div> component_harness
   match find_registered_click_by_semantic(h.registry, semantic_name)
     Nothing -> h
     Just(found) -> {
@@ -279,7 +291,7 @@ pub fun harness_fire_named_input(
   semantic_name : string,
   value : string,
   render_fn : (runtime_frame) -> <div> component_harness
-) : <browser_host,request_bridge_resource,div> component_harness
+) : <browser_host,request_bridge_resource,coroutine_host,div> component_harness
   match find_registered_input_by_semantic(h.registry, semantic_name)
     Nothing -> h
     Just(found) -> {
@@ -292,7 +304,7 @@ pub fun harness_fire_input_channel(
   channel : string,
   value : string,
   render_fn : (runtime_frame) -> <div> component_harness
-) : <browser_host,request_bridge_resource,div> component_harness
+) : <browser_host,request_bridge_resource,coroutine_host,div> component_harness
   match find_registered_input(h.registry, channel)
     Nothing -> h
     Just(found) -> {
@@ -305,7 +317,7 @@ pub fun harness_fire_click_payload(
   h : component_harness,
   payload : string,
   render_fn : (runtime_frame) -> <div> component_harness
-) : <browser_host,request_bridge_resource,div> component_harness
+) : <browser_host,request_bridge_resource,coroutine_host,div> component_harness
   match find_registered_click(h.registry, payload)
     Just(found) -> {
       val next = run_harness_action(h, fn() run_registered_click(found))
@@ -317,7 +329,7 @@ pub fun harness_fire_click_payload(
 pub fun todo_harness_click_payload(
   h : component_harness,
   payload : string
-) : <browser_host,request_bridge_resource,div> component_harness
+) : <browser_host,request_bridge_resource,coroutine_host,div> component_harness
   match find_registered_click(h.registry, payload)
     Just(found) -> {
       val next = run_harness_action(h, fn() run_registered_click(found))

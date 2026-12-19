@@ -9,9 +9,10 @@ const allowedExports = [
   "pub import explore/react/action",
   "pub import explore/react/state",
   "pub import explore/react/boundary",
+  "pub import explore/react/workflow",
 ];
 const forbiddenBusinessImport =
-  /^\s*(?:pub\s+)?import\s+(?:(?:[A-Za-z_][A-Za-z0-9_]*)\s*=\s*)?explore\/react\/(?:core|action|state|boundary|runtime|inspection|renderer)\s*(?:\/\/.*)?$/m;
+  /^\s*(?:pub\s+)?import\s+(?:(?:[A-Za-z_][A-Za-z0-9_]*)\s*=\s*)?explore\/react\/(?:core|action|state|boundary|workflow|runtime|inspection|renderer)\s*(?:\/\/.*)?$/m;
 
 /** Collect Koka source files recursively from a known project directory. */
 function kokaFiles(directory) {
@@ -44,7 +45,7 @@ if (
   allowedExports.some((line) => !exportedImports.includes(line))
 ) {
   throw new Error(
-    "explore/react.kk must re-export exactly core, action, state, and boundary.",
+    "explore/react.kk must re-export exactly core, action, state, boundary, and workflow.",
   );
 }
 
@@ -68,5 +69,5 @@ if (violations.length > 0) {
 }
 
 console.log(
-  `Author surface OK: one entry, four re-exports, ${businessFiles.length} business modules checked.`,
+  `Author surface OK: one entry, five re-exports, ${businessFiles.length} business modules checked.`,
 );

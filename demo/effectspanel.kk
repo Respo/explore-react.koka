@@ -1,5 +1,6 @@
 module demo/effectspanel
 
+import demo/corodemo
 import demo/dialogs
 import demo/model
 import demo/tests/support
@@ -65,6 +66,6 @@ pub fun effects_panel(item : model, results : list<test_result>, key : string = 
           "Alert, Prompt, Dialog, and Drawer rendered inside the VDOM tree with app_store effect handlers.",
           component("dialogs", "demo") { dialog_demo_case(item) })]
       else
-        lifecycle_cases(results)
+        coro_workflow_demo_cards(item) ++ lifecycle_cases(results)
     div(cases, key = feature_key(), class = "case-grid")
   }

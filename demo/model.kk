@@ -102,6 +102,18 @@ pub struct toast_notice
   tone : string
   closing : bool
 
+pub type coro_dialog_view
+  Coro_dialog_none
+  Coro_dialog_confirm(request : confirm_request)
+  Coro_dialog_prompt(request : prompt_request)
+
+pub struct coro_async_state
+  status : string
+  active_key : string
+  shell_result : string
+  detail_result : string
+  log : list<string>
+
 pub struct model
   tasks : list<task>
   draft : string
@@ -118,6 +130,8 @@ pub struct model
   next_member_id : int
   toasts : list<toast_notice>
   next_toast_id : int
+  coro_dialog : coro_dialog_view
+  coro_async : coro_async_state
 
 // Owner-free domain state effect: event handlers read and update the app model
 // through an algebraic effect instead of threading `owner -> owner` closures.
@@ -128,8 +142,19 @@ pub effect app_store
 pub fun update_model<e::E>(f : (model) -> <app_store,div|e> model) : <app_store,div|e> ()
   write_model(f(read_model()))
 
-pub alias app_event_effect = <app_store,browser_host,request_bridge_resource>
-pub alias browser_event_effect = <action_observation,app_store,browser_host,request_bridge_resource,local_state_read,local_state_write>
+pub alias coro_effect = <app_store,browser_host,div>
+
+// Host-managed resumable `ctl` workflow launchers. Ordinary components invoke
+// these inside `on_click` without ever touching host refs or continuation state.
+pub effect coroutine_host
+  fun launch_dialog_flow(flow : () -> <user_dialog|coro_effect> ()) : ()
+  fun respond_dialog_confirm(accepted : bool) : ()
+  fun respond_dialog_prompt(answer : maybe<string>) : ()
+  fun dismiss_dialog_flow() : ()
+  fun launch_async_task(channel : string, flow : () -> <async_task|coro_effect> ()) : ()
+
+pub alias app_event_effect = <app_store,browser_host,request_bridge_resource,coroutine_host>
+pub alias browser_event_effect = <action_observation,app_store,browser_host,request_bridge_resource,coroutine_host,local_state_read,local_state_write>
 
 // Application views simply bind `react<e>` to `app_event_effect`. Any generic
 // component typed `: react<e> vnode` composes directly inside `app_view`.

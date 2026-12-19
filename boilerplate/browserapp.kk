@@ -7,6 +7,7 @@ import explore/react/renderer
 import demo/model
 import demo/runtimeframe
 import demo/seed
+import demo/corodemo
 import demo/controller
 import demo/view
 import demo/tests
@@ -14,14 +15,23 @@ import library/bridge
 import library/route
 import explore/react/action
 import explore/react/state
+import explore/react/workflow
 import explore/react/runtime
 import explore/react/inspection
+
+struct active_async_entry
+  channel : string
+  token : int
+  step : async_step<(),coro_effect>
 
 noinline val root_id_ref : ref<global,string> = unsafe-total { ref("app") }
 noinline val frame_ref : ref<global,runtime_frame> = unsafe-total { ref(current_runtime_frame(initial_model(), Nil)) }
 noinline val tree_ref : ref<global,vnode> = unsafe-total { ref(el("div", "root", Nil, Nil, "", Nil)) }
 noinline val handlers_ref : ref<global,event_registry<app_event_effect>> = unsafe-total { ref(empty_event_registry()) }
 noinline val effect_registry_ref : ref<global,list<registered_effect>> = unsafe-total { ref(empty_effect_registry()) }
+noinline val dialog_step_ref : ref<global,maybe<dialog_step<(),coro_effect>>> = unsafe-total { ref(Nothing) }
+noinline val async_tasks_ref : ref<global,list<active_async_entry>> = unsafe-total { ref(Nil) }
+noinline val async_token_ref : ref<global,int> = unsafe-total { ref(0) }
 
 fun with_browser_host(action : () -> <browser_host,div|e> a) : <div|e> a
   with fun audit(message) browser_log(message)
@@ -34,9 +44,103 @@ fun with_browser_host(action : () -> <browser_host,div|e> a) : <div|e> a
     fun post_lab_reply(incident_id, message) mock_lab_reply(incident_id, message)
   action()
 
-fun with_browser(action : () -> <browser_host,request_bridge_resource,div|e> a) : <div|e> a
+fun async_timer_key(channel : string) : string
+  "coro-async:" ++ channel
+
+fun find_async_entry(items : list<active_async_entry>, target_channel : string) : maybe<active_async_entry>
+  match items
+    Nil -> Nothing
+    Cons(item, rest) -> if active_async_entry/channel(item) == target_channel then Just(item) else find_async_entry(rest, target_channel)
+
+fun remove_async_entry(items : list<active_async_entry>, target_channel : string) : list<active_async_entry>
+  match items
+    Nil -> Nil
+    Cons(item, rest) -> if active_async_entry/channel(item) == target_channel then remove_async_entry(rest, target_channel) else Cons(item, remove_async_entry(rest, target_channel))
+
+fun store_dialog_step(step : dialog_step<(),coro_effect>) : <app_store,read<global>,write<global>,div> ()
+  if dialog_step_is_active(step) then dialog_step_ref := Just(step)
+  else dialog_step_ref := Nothing
+  update_model(fn(m) m(coro_dialog = coro_dialog_view_of(step)))
+
+fun schedule_async_step(channel : string, token : int, step : async_step<(),coro_effect>) : <read<global>,write<global>,div> ()
+  val cleaned = remove_async_entry(!async_tasks_ref, channel)
+  match step
+    Async_waiting(req, _) -> {
+      async_tasks_ref := Cons(Active_async_entry(channel, token, step), cleaned)
+      val payload = "coro-async-resolve|" ++ channel ++ "|" ++ token.show ++ "|" ++ req.kind ++ ":" ++ req.key
+      browser_schedule_timer(async_timer_key(channel), req.delay_ms, payload)
+    }
+    _ -> {
+      async_tasks_ref := cleaned
+      browser_cancel_timer(async_timer_key(channel))
+    }
+
+fun run_dialog_resume(action : () -> coro_effect dialog_step<(),coro_effect>) : <app_store,browser_host,read<global>,write<global>,div> ()
+  val next = mask<read<global>> { mask<write<global>> { action() } }
+  store_dialog_step(next)
+
+fun run_launch_async_task(channel : string, flow : () -> <async_task|coro_effect> ()) : <app_store,browser_host,read<global>,write<global>,div> ()
+  val prev = find_async_entry(!async_tasks_ref, channel)
+  match prev
+    Just(entry) -> {
+      browser_cancel_timer(async_timer_key(channel))
+      async_tasks_ref := remove_async_entry(!async_tasks_ref, channel)
+      val _ = mask<read<global>> { mask<write<global>> { cancel_async_step(entry.step, "superseded") } }
+      ()
+    }
+    Nothing -> ()
+  val next_token = !async_token_ref + 1
+  async_token_ref := next_token
+  val next_step = mask<read<global>> { mask<write<global>> { start_async_task(flow) } }
+  schedule_async_step(channel, next_token, next_step)
+
+fun with_coroutine_host(action : () -> <coroutine_host,app_store,browser_host,div|e> a) : <app_store,browser_host,read<global>,write<global>,div|e> a
+  with handler
+    fun launch_dialog_flow(flow) {
+      run_dialog_resume(fn() start_dialog_flow(flow))
+    }
+    fun respond_dialog_confirm(accepted) {
+      match !dialog_step_ref
+        Just(step) -> run_dialog_resume(fn() resume_dialog_confirm(step, accepted))
+        Nothing -> ()
+    }
+    fun respond_dialog_prompt(answer) {
+      match !dialog_step_ref
+        Just(step) -> run_dialog_resume(fn() resume_dialog_prompt(step, answer))
+        Nothing -> ()
+    }
+    fun dismiss_dialog_flow() {
+      match !dialog_step_ref
+        Just(step) -> run_dialog_resume(fn() dismiss_dialog_step(step))
+        Nothing -> ()
+    }
+    fun launch_async_task(channel, flow) {
+      run_launch_async_task(channel, flow)
+    }
+  mask<read<global>> { mask<write<global>> { action() } }
+
+fun handle_coro_async_payload(payload : string) : <app_store,browser_host,read<global>,write<global>,div> bool
+  match split(payload, "|")
+    ["coro-async-resolve", channel, token_text, result_payload] -> {
+      match parse-int(token_text)
+        Just(token) -> match find_async_entry(!async_tasks_ref, channel)
+          Just(entry) ->
+            if active_async_entry/token(entry) == token then {
+              async_tasks_ref := remove_async_entry(!async_tasks_ref, channel)
+              val next_step = mask<read<global>> { mask<write<global>> { resolve_async_step(entry.step, result_payload) } }
+              schedule_async_step(channel, token, next_step)
+              True
+            } else True
+          Nothing -> True
+        Nothing -> False
+    }
+    _ -> False
+
+fun with_browser(action : () -> <browser_host,request_bridge_resource,coroutine_host,app_store,div|e> a) : <app_store,read<global>,write<global>,div|e> a
   with fun request_bridge_resource(payload, delay) browser_schedule_click(payload, delay)
-  with_browser_host(action)
+  with_browser_host {
+    with_coroutine_host(action)
+  }
 
 fun with_browser_dom_fx(action : () -> <dom_fx,read<global>,io|e> a) : <read<global>,io|e> a
   with handler
@@ -116,12 +220,17 @@ fun commit(frame : runtime_frame) : _e ()
   log_registry_warnings(event_registry_semantic_warnings(previous_handlers, next_handlers))
   effect_registry_ref := run_pending_effects(pending_effects, !effect_registry_ref)
 
-fun next_click_frame(payload : string, frame : runtime_frame, handlers : event_registry<app_event_effect>) : <div> (runtime_frame, list<action_envelope>)
+fun next_click_frame(payload : string, frame : runtime_frame, handlers : event_registry<app_event_effect>) : <read<global>,write<global>,div> (runtime_frame, list<action_envelope>)
   match find_registered_click(handlers, payload)
     Just(found_click) -> run_runtime_action_observed(frame, fn() with_browser(fn() run_registered_click(found_click)))
-    Nothing -> run_runtime_action_observed(frame, fn() with_browser(fn() write_model(controller/dispatch_click(payload, read_model()))))
+    Nothing -> run_runtime_action_observed(frame, fn() {
+      with_browser_host {
+        if handle_coro_async_payload(payload) then ()
+        else with_browser(fn() write_model(controller/dispatch_click(payload, read_model())))
+      }
+    })
 
-fun next_input_frame(channel : string, value : string, frame : runtime_frame, handlers : event_registry<app_event_effect>) : <div> (runtime_frame, list<action_envelope>)
+fun next_input_frame(channel : string, value : string, frame : runtime_frame, handlers : event_registry<app_event_effect>) : <read<global>,write<global>,div> (runtime_frame, list<action_envelope>)
   match find_registered_input(handlers, channel)
     Just(found_input) -> run_runtime_action_observed(frame, fn() with_browser(fn() run_registered_input(found_input, value)))
     Nothing -> run_runtime_action_observed(frame, fn() with_browser(fn() write_model(controller/dispatch_input(channel, value, read_model()))))
@@ -154,6 +263,9 @@ pub fun export_state_snapshot_bridge() : _e string
   encode_state_snapshot(runtime_frame/runtime_tree(!frame_ref))
 
 pub fun dispose_runtime_bridge() : _e ()
+  dialog_step_ref := Nothing
+  (!async_tasks_ref).foreach fn(entry) browser_cancel_timer(async_timer_key(entry.channel))
+  async_tasks_ref := Nil
   val next_registry = try(
     fn() with_browser_dom_fx(fn() dispose_effect_registry(!effect_registry_ref, log_effect_error)),
     fn(problem) {

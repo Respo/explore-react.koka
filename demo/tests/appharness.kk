@@ -21,7 +21,7 @@ pub fun app_harness(owner : model) : <div> component_harness
 pub fun app_harness_click_payload(
   h : component_harness,
   payload : string
-) : <browser_host,request_bridge_resource,div> component_harness
+) : <browser_host,request_bridge_resource,coroutine_host,div> component_harness
   match find_registered_click(h.registry, payload)
     Just(found) -> app_harness_render(Just(h.owner), run_runtime_action(current_runtime_frame(h.owner, h.runtime_tree), fn() run_registered_click(found)))
     Nothing -> app_harness_render(Just(h.owner), run_runtime_action(current_runtime_frame(h.owner, h.runtime_tree), fn() write_model(controller/dispatch_click(payload, read_model()))))
@@ -30,7 +30,7 @@ pub fun app_harness_input_channel(
   h : component_harness,
   channel : string,
   value : string
-) : <browser_host,request_bridge_resource,div> component_harness
+) : <browser_host,request_bridge_resource,coroutine_host,div> component_harness
   match find_registered_input(h.registry, channel)
     Just(found) -> app_harness_render(Just(h.owner), run_runtime_action(current_runtime_frame(h.owner, h.runtime_tree), fn() run_registered_input(found, value)))
     Nothing -> app_harness_render(Just(h.owner), run_runtime_action(current_runtime_frame(h.owner, h.runtime_tree), fn() write_model(controller/dispatch_input(channel, value, read_model()))))
