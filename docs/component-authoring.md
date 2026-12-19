@@ -1,7 +1,5 @@
 # Component author API
 
-# 中文
-
 普通业务组件只导入一个稳定入口：
 
 ```koka
@@ -84,53 +82,3 @@ import explore/react
 - `yarn example:first-component`：可独立运行的 owner-free `disclosure_panel`（同一函数直接嵌入浏览器 showcase）。
 - `koka --target=jsnode --builddir=.koka-example --execute examples/algebraic_effects/main.kk`：`suspense`、`error_boundary` 与 `effect val` Context 组合示例。
 - `yarn dev`：Ant Design 风格的多页面展示站（Home / Components / Effects / Templates / Checks）。
-
-# English
-
-Ordinary business components import one stable entry:
-
-```koka
-import explore/react
-```
-
-It re-exports `core`, `action`, `state`, and `boundary`, covering five core concepts. Business views do not import `explore/react/runtime`, `explore/react/inspection`, or `explore/react/renderer`.
-
-Generic components stay polymorphic over their event effect `e` (`: react<e> vnode`) with no global `model` coupling, so they drop into any app without adapters.
-
-## 1. Elements
-
-- Containers: `div/section/article/aside/header/nav/main_el/footer/ul/li/table_el/thead/tbody/tr/td(children, class = ..., key = ...)`
-- Text elements: `span/strong/p/h1/h2/h3/pre/code_el/th/td_text(text, class = ..., key = ...)`
-- Empty placeholder: `empty()`
-- Controls: `button(text, click = ...)`, `input_text(value, input = ..., enter = ...)`, `textarea(value, input = ...)`, `a_link(text, href = ..., click = ...)`
-
-## 2. Boundaries & Lifecycle
-
-- `component(group, key) { ... }` for ordinary keyed children
-- `components(items, group = ..., key = ..., render = ...)` for keyed collections
-- `feature_root(group, key) { ... }` for persistent features (`feature_key()` / `feature_marker(name)` derive scoped identities)
-- `with finally` unwinds scope stacks cleanly when a subtree aborts through `ctl suspend` or `ctl fail_render`.
-
-## 3. State & Events
-
-- `use_local(name, initial)` for zero-boilerplate UI state (`bool` / `int` / `string` codecs included, persisted across HMR snapshots)
-- `use_store(spec, initial)` with `snapshot_store(...)` or `replay_store(...)` for observable/replayable state
-- Unified owner-free event bindings: `on_click("name") { ... }`, `on_enter("name") { ... }`, `on_input("name") fn(value) { ... }`
-
-## 4. Algebraic Control Flow
-
-- Suspense: `suspense`, `suspense_with`, `transition_suspense`, `await_resource`, `await_maybe`, `collect_suspensions`
-- Error Boundary: `error_boundary`, `guard_render`, `unwrap_render`
-- Context: native Koka `effect val` + `with val` (e.g., `current_theme` and `current_density` in `ui/theme.kk`)
-
-## 5. Portals & Presence Motion
-
-- Portals: `create_portal(id, layer, node)`, `portal_host { ... }`, `collect_portals(body)`, `discard_portals { ... }`, `isolate_portals { ... }`
-- Presence motion: `use_presence(open, duration_ms = ..., on_exited = ...)`, `presence_class(phase)`, `presence_is_exiting(phase)`
-- Nested overlay rule: `ui_modal` and `ui_drawer` take a lazy `body : () -> react<e> list<vnode>` and emit their own portal before forwarding `collect_portals(body)` so stacked overlays paint in exact parent-then-child order with LIFO `Escape` dismissal.
-
-## 6. Side Effects & Host Capabilities
-
-- `state_effect(name, deps) { ... }` and `state_resource(name = ..., deps = ..., cleanup = ..., action = ...)`
-- Testable `dom_fx` effect: `fx_focus`, `fx_flash`, `fx_log`, `fx_schedule_timer`, `fx_cancel_timer` (intercepted in-memory in `yarn test:koka`)
-- Fine-grained orthogonal host effects (`audit_log`, `confirm_prompt`, `clock`, `timer`, `current_operator`, `lab_api`)

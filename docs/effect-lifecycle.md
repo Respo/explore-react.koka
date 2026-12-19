@@ -1,7 +1,5 @@
 # Effect lifecycle
 
-# 中文
-
 Respo 把“render 后执行一次工作”和“持有需要释放的外部资源”分成两个 API：
 
 ```koka
@@ -69,73 +67,3 @@ HMR 顺序固定为：
 5. 新 runtime 根据恢复后的 render 重新 setup resources。
 
 因此 typed component state 可以恢复，而 closure、DOM handle、listener 和其他旧模块资源不会跨 JavaScript replacement 泄漏。
-
-# English
-
-Respo separates post-render work from external resources that require explicit release:
-
-```koka
-state_effect("focus-editor", [editing.show]) {
-  if editing then fx_focus("draft") else ()
-}
-
-state_resource(
-  name = "route-session",
-  deps = [route_name],
-  cleanup = fn() release_route_session(route_name),
-  action = fn() start_route_session(route_name))
-```
-
-All DOM side effects go through the `dom_fx` algebraic effect so tests can intercept them purely in memory:
-
-- `fx_focus(marker)` focuses the matching `data-k-effect` element;
-- `fx_flash(marker, class_name)` pulses a CSS class;
-- `fx_log(message)` writes to the host log;
-- `fx_schedule_timer(timer_key, delay_ms, payload)` registers a keyed, cancellable timer that dispatches a click payload when it fires;
-- `fx_cancel_timer(timer_key)` cancels an active timer with the same key.
-
-## Declarative Presence (`use_presence`)
-
-`use_presence(open, duration_ms = ..., on_exited = ...)` composes `use_local`, `state_resource`, and cancellable `dom_fx` timers so exit animations never rely on imperative `cloneNode` snapshots:
-
-1. `open = True`: enters `Presence_open` (`.anim-open`) and explicitly persists `"open"` on first render;
-2. `open = False` (previously `"open"`): transitions to `Presence_exiting` (`.anim-exiting`, `data-k-dialog-shell="exiting"`), keeping the live DOM node and content mounted while `state_resource` calls `fx_schedule_timer`;
-3. Re-opened mid-exit (`open = True`): changed deps run `state_resource` cleanup first, cancelling the pending timer via `fx_cancel_timer`;
-4. Timer expiry: dispatches `"presence-finish-exit"`, stores `"closed"`, runs `on_exited()`, and unmounts cleanly.
-
-Paired with keyed `sync-children` patches and permanent `portal_host` containers, exit transitions emit pure `set-attr` patches with zero node replacement or content flicker.
-
-Use `state_effect(...)` for focus, flash, logging, and other post-render work that has nothing to release; it supports Koka trailing-lambda syntax. Use `state_resource(...)` for event subscriptions, observers, timer handles, streams, and other resources that require explicit release. Separate labelled setup and cleanup arguments avoid forcing one strictly typed callback to return either unit or a cleanup function.
-
-## Lifecycle order
-
-Within one component boundary, `name` is the stable effect identity and `deps` controls replacement:
-
-1. First appearance: run setup after DOM commit and register cleanup.
-2. Unchanged deps: run neither setup nor cleanup.
-3. Changed deps: run the old cleanup exactly once, then run the new setup and register its cleanup.
-4. Ordinary `component(...)` unmount: run the old cleanup and remove its registry entry.
-5. `reset_feature(...)`: release live resources for the complete feature branch.
-6. Runtime dispose / HMR: export the snapshot first, dispose all old-runtime resources, then boot the new runtime.
-
-A cleanup exception is reported through the host's `[explore-react effect]` log and cannot block the following setup or new-runtime boot. Setup failures keep normal host error behavior because a failed setup must not be treated as an installed resource.
-
-## Persistent feature policy
-
-When a `feature_root(...)` is temporarily absent, such as after route navigation, both its snapshot and live resources remain. A persistent feature is considered hidden rather than unmounted, so returning to the route with unchanged deps does not install the resource again.
-
-If a resource should exist only while visible, include visibility in its dependencies and transition it while the component remains mounted, or let the integration boundary call `reset_feature(...)` explicitly. Do not discard recoverable feature state merely to release a resource.
-
-## Snapshot and HMR
-
-The state tree stores only `respo/effect` dependency metadata. Cleanup closures stay in an in-memory registry owned by the old JavaScript runtime; they are never serialized into the snapshot or `localStorage`.
-
-HMR uses a fixed order:
-
-1. `exportStateSnapshot()`;
-2. `disposeRuntime()` safely runs old cleanup callbacks;
-3. install the new bridges;
-4. `bootWithSnapshot(...)`;
-5. the new runtime sets resources up again from its restored render.
-
-Typed component state can therefore recover while closures, DOM handles, listeners, and other old-module resources cannot leak across JavaScript replacement.
