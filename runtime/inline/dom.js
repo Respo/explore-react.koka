@@ -358,6 +358,18 @@ function _clear_attr(rootId, path, attrName) {
   }
 }
 
+function _patch_text(rootId, path, text) {
+  const current = _node_at(rootId, path);
+
+  if (!(current instanceof Element)) {
+    return;
+  }
+
+  if (current.textContent !== text) {
+    current.textContent = text;
+  }
+}
+
 function _sync_input(rootId, fieldName, value) {
   const root = _root_of(rootId);
   const field = root.querySelector(`[data-k-input="${fieldName}"]`);
