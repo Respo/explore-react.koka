@@ -167,12 +167,46 @@ function _attach_events(rootId) {
     }
 
     if (event.key !== "Escape") {
+      if (event.defaultPrevented) {
+        return;
+      }
+      const editable =
+        event.target instanceof HTMLInputElement ||
+        event.target instanceof HTMLTextAreaElement ||
+        (event.target instanceof HTMLElement && event.target.isContentEditable);
+      const hasModifier = event.altKey || event.ctrlKey || event.metaKey;
+      if (editable && !hasModifier) {
+        return;
+      }
+      const combo = `${event.altKey ? "Alt+" : ""}${event.ctrlKey ? "Ctrl+" : ""}${event.metaKey ? "Meta+" : ""}${event.key}`;
+      const shortcuts = Array.from(root.querySelectorAll("[data-k-shortcut-key]"));
+      for (let i = shortcuts.length - 1; i >= 0; i--) {
+        const el = shortcuts[i];
+        if (!(el instanceof HTMLElement)) continue;
+        const expected = el.dataset.kShortcutKey;
+        if (expected === combo || expected === event.key) {
+          const payload = el.dataset.kShortcutPayload;
+          if (typeof payload === "string" && payload !== "") {
+            event.preventDefault();
+            globalThis.__kokaDispatchClick?.(payload);
+            return;
+          }
+        }
+      }
       return;
     }
 
     const dialogShell = _active_dialog_shell(root);
 
     if (!(dialogShell instanceof HTMLElement)) {
+      const escShortcuts = Array.from(root.querySelectorAll('[data-k-shortcut-key="Escape"]'));
+      if (escShortcuts.length > 0) {
+        const topEsc = escShortcuts[escShortcuts.length - 1];
+        if (topEsc instanceof HTMLElement && topEsc.dataset.kShortcutPayload) {
+          event.preventDefault();
+          globalThis.__kokaDispatchClick?.(topEsc.dataset.kShortcutPayload);
+        }
+      }
       return;
     }
 
@@ -355,6 +389,18 @@ function _clear_attr(rootId, path, attrName) {
   }
   if (attrName === "inert" && current.dataset.kDialogShell === "true") {
     _sync_dialog_focus(_root_of(rootId));
+  }
+}
+
+function _patch_text(rootId, path, text) {
+  const current = _node_at(rootId, path);
+
+  if (!(current instanceof Element)) {
+    return;
+  }
+
+  if (current.textContent !== text) {
+    current.textContent = text;
   }
 }
 

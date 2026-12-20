@@ -14,6 +14,7 @@ import explore/react/state
 import explore/react/workflow
 import ui/form
 import ui/overlay
+import ui/theme
 
 fun run_coro_action<a>(owner : model, action : () -> <app_store,browser_host,div> a) : <div> (a, model, list<string>)
   var current := owner
@@ -273,3 +274,253 @@ pub fun form_field_validation_aria_test() : <div> test_result
     "Form fields associate error and hint messages via aria-invalid and aria-describedby",
     "invalid=" ++ has_invalid.show ++ ", err=" ++ has_err_desc.show ++ ", hint=" ++ has_hint_desc.show ++ ", ta=" ++ has_ta_err.show,
     has_invalid && has_err_desc && has_hint_desc && has_ta_err)
+
+pub fun cooperative_render_budget_test() : <div> test_result
+  fun render_items(items : list<string>) : <render_scheduler,div> list<vnode>
+    match items
+      Nil -> Nil
+      Cons(item, rest) -> {
+        yield_slice(item)
+        Cons(p(item, key = item), render_items(rest))
+      }
+  val step0 = start_cooperative_render(fn() div(render_items(["a", "b", "c", "d"])))
+  val paused_at_a = match step0
+    Render_paused(lbl, _, _) -> lbl == "a"
+    _ -> False
+  val step2 = run_render_budget(2, step0)
+  val paused_at_c = match step2
+    Render_paused(lbl, _, _) -> lbl == "c"
+    _ -> False
+  val step_done = run_render_budget(4, step2)
+  val done_html = match step_done
+    Render_done(node) -> render_node("0", node)
+    _ -> ""
+  val sync_html = render_node("0", with_sync_render(fn() div(render_items(["a", "b", "c", "d"]))))
+  var finalized := 0
+  val paused_with_finally = start_cooperative_render(fn() {
+    with finally { finalized := finalized + 1 }
+    yield_slice("mid")
+    "ok"
+  })
+  val not_finalized_while_paused = finalized == 0
+  val _ = cancel_render_step(paused_with_finally)
+  val finalized_on_cancel = finalized == 1
+  val ok = paused_at_a && paused_at_c && done_html != "" && done_html == sync_html && not_finalized_while_paused && finalized_on_cancel
+  Test_result(
+    "render_scheduler raw ctl yield_slice pauses without finalizing and unwinds on cancel",
+    "a=" ++ paused_at_a.show ++ ", c=" ++ paused_at_c.show ++ ", match=" ++ (done_html == sync_html).show ++ ", paused_fin=" ++ not_finalized_while_paused.show ++ ", cancel_fin=" ++ finalized_on_cancel.show,
+    ok)
+
+pub fun transaction_commit_and_rollback_test() : <div> test_result
+  val m0 = initial_model()(notice = "clean-before")
+  val (res_rb, m_rb, _) = run_coro_action(m0, fn() {
+    run_model_transaction {
+      update_model(fn(m) m(notice = "dirty-step-1", draft = "dirty-draft"))
+      guard_tx(False, "policy-denied")
+      update_model(fn(m) m(notice = "unreachable"))
+    }
+  })
+  val rb_ok = match res_rb
+    Tx_rolled_back(reason) -> reason == "policy-denied" && m_rb.notice == "clean-before" && m_rb.draft == ""
+    _ -> False
+  val (res_ok, m_ok, _) = run_coro_action(m0, fn() {
+    run_model_transaction {
+      update_model(fn(m) m(notice = "step-1"))
+      guard_tx(True, "ok")
+      update_model(fn(m) m(notice = "committed-final"))
+      42
+    }
+  })
+  val commit_ok = match res_ok
+    Tx_committed(v) -> v == 42 && m_ok.notice == "committed-final"
+    _ -> False
+  Test_result(
+    "run_model_transaction commits atomically and reverts all writes on ctl rollback",
+    "rollback=" ++ rb_ok.show ++ ", commit=" ++ commit_ok.show,
+    rb_ok && commit_ok)
+
+pub fun fragment_flattens_nested_children_test() : <div> test_result
+  val tree = div([
+    strong("Head"),
+    fragment([p("One"), fragment([p("Two")]), fragment(Nil)]),
+    span("Tail"),
+  ])
+  val html = render_node("0", tree)
+  val ok =
+    vnode/children(tree).length == 4 &&
+    not(contains(html, "k-fragment")) &&
+    not(contains(html, "k-empty")) &&
+    contains(html, "<p data-kpath=\"0.1\">One</p><p data-kpath=\"0.2\">Two</p>")
+  Test_result(
+    "fragment splices nested children directly into parent with zero wrapper nodes",
+    "count=" ++ vnode/children(tree).length.show ++ ", clean=" ++ ok.show,
+    ok)
+
+pub fun set_text_and_listener_attr_diff_test() : <div> test_result
+  val prev_p = p("Old text", key = "p1", class = "note")
+  val next_p = p("New text", key = "p1", class = "note")
+  val text_patches = diff_node("0", prev_p, next_p)
+  val text_ok =
+    text_patches.length == 1 &&
+    any(text_patches, fn(pt) patch/kind(pt) == "set-text" && patch/value(pt) == "New text")
+
+  val prev_btn = button("Go", key = "b1", click = click_listener("act-1"))
+  val next_btn = button("Go!", key = "b1", click = click_listener("act-2"))
+  val btn_patches = diff_node("0", prev_btn, next_btn)
+  val btn_no_replace = not(any(btn_patches, fn(pt) patch/kind(pt) == "replace"))
+  val btn_attr_ok = any(btn_patches, fn(pt) patch/kind(pt) == "set-attr" && patch/name(pt) == "data-k-click" && patch/value(pt) == "act-2")
+  val btn_text_ok = any(btn_patches, fn(pt) patch/kind(pt) == "set-text" && patch/value(pt) == "Go!")
+  Test_result(
+    "diff_node emits set-text for leaf text and set-attr for listener changes without replace",
+    "text=" ++ text_ok.show ++ ", no_replace=" ++ btn_no_replace.show ++ ", attr=" ++ btn_attr_ok.show ++ ", btn_text=" ++ btn_text_ok.show,
+    text_ok && btn_no_replace && btn_attr_ok && btn_text_ok)
+
+pub fun read_tracker_auto_memo_test() : <div> test_result
+  var ver_a := 1
+  var ver_b := 1
+  var ver_unused := 1
+  var runs := 0
+  fun version_of(k : string)
+    if k == "a" then ver_a
+    else if k == "b" then ver_b
+    else ver_unused
+  fun compute()
+    runs := runs + 1
+    track_read("a", version_of("a"))
+    track_read("b", version_of("b"))
+    "a=" ++ ver_a.show ++ ",b=" ++ ver_b.show
+  val (rec1, reused1) = memo_reuse(Nothing, version_of, compute)
+  // Mutating an unread key must still reuse the memoized value.
+  ver_unused := 99
+  val (rec2, reused2) = memo_reuse(Just(rec1), version_of, compute)
+  // Mutating a tracked key invalidates and recomputes automatically.
+  ver_b := 2
+  val (rec3, reused3) = memo_reuse(Just(rec2), version_of, compute)
+  val ok = not(reused1) && reused2 && not(reused3) && runs == 2 && rec2.value == "a=1,b=1" && rec3.value == "a=1,b=2"
+  Test_result(
+    "read_tracker memo_reuse skips recompute until a tracked dependency version changes",
+    "reused=" ++ reused1.show ++ "/" ++ reused2.show ++ "/" ++ reused3.show ++ ", runs=" ++ runs.show,
+    ok)
+
+pub fun resource_cache_suspense_async_loop_test() : <div> test_result
+  val render_card = fn() {
+    val profile = use_resource("user", "u42", "Loading user u42")
+    p("Loaded: " ++ profile)
+  }
+  // Pass 1: empty cache -> use_resource suspends and collect_suspensions records the request.
+  val (node1, missing) = with_resource_cache(Nil) {
+    collect_suspensions(fn(req) p("fallback:" ++ req.resource_key), render_card)
+  }
+  val pass1_ok = render_node("0", node1) == "<p data-kpath=\"0\">fallback:u42</p>" && missing.length == 1
+  // Pass 2: feed missing requests into async_task fetcher -> populate cache.
+  val fetched = match with_mock_async(fn(req) req.kind ++ "#" ++ req.key ++ "@ok", fn() fetch_suspended_resources(missing))
+    Just(entries) -> entries
+    Nothing -> Nil
+  // Pass 3: re-render with populated cache -> zero suspensions and full content.
+  val (node2, missing2) = with_resource_cache(fetched) {
+    collect_suspensions(fn(req) p("fallback:" ++ req.resource_key), render_card)
+  }
+  val pass3_ok = render_node("0", node2) == "<p data-kpath=\"0\">Loaded: user#u42@ok</p>" && missing2.is-empty
+  Test_result(
+    "resource_cache closes the Suspense -> async_task -> re-render loop",
+    "pass1=" ++ pass1_ok.show ++ ", fetched=" ++ fetched.length.show ++ ", pass3=" ++ pass3_ok.show,
+    pass1_ok && fetched.length == 1 && pass3_ok)
+
+pub fun use_ref_persists_in_memory_and_omits_snapshot_test() : <div> test_result
+  val (_, tree1) = with_component_runtime(Nil, fn() {
+    run_component(group = "ref-test", key = "k", render = fn() {
+      val (r, _) = use_ref("ephemeral", "first-init")
+      val (l, set_l) = use_local("ref:ephemeral", "init")
+      if l == "init" then set_l("saved-in-snap") else ()
+      p(r ++ ":" ++ l)
+    }).fst
+  })
+  val ((node2, _, _), _) = with_component_runtime(tree1, fn() {
+    run_component(group = "ref-test", key = "k", render = fn() {
+      val (r, _) = use_ref("ephemeral", "second-fallback-ignored")
+      val (l, _) = use_local("ref:ephemeral", "init")
+      p(r ++ ":" ++ l)
+    })
+  })
+  val in_mem_ok = contains(render_node("0", node2), "first-init:saved-in-snap")
+  val snapshot = encode_state_snapshot(tree1)
+  val snap_omits_ref = contains(snapshot, "saved-in-snap") && not(contains(snapshot, "first-init")) && not(contains(snapshot, "respo/ref:"))
+  Test_result(
+    "use_ref initializes once, isolates namespace from use_local, and omits HMR snapshots",
+    "in_mem=" ++ in_mem_ok.show ++ ", snap_omits=" ++ snap_omits_ref.show,
+    in_mem_ok && snap_omits_ref)
+
+pub fun keymap_host_collects_lifo_shortcuts_test() : <div> test_result
+  val tree = keymap_host {
+    on_shortcut("outer-esc", "Escape", click_listener("close-outer"))
+    val _ = error_boundary(fn(_) p("recovered")) {
+      isolate_shortcuts {
+        on_shortcut("aborted-esc", "Escape", click_listener("ghost-close"))
+        fail_render(Render_failure("E_KEY", "boom", "test"))
+      }
+    }
+    on_shortcut("inner-esc", "Escape", click_listener("close-inner"))
+    on_shortcut("quick-find", "Alt+k", click_listener("open-search"))
+    div([p("Body")])
+  }
+  val html = render_node("0", tree)
+  val input_root_html = render_node("0", keymap_host {
+    on_shortcut("inp-esc", "Escape", click_listener("close-input"))
+    input_text("val")
+  })
+  val has_outer = contains(html, "data-k-shortcut-payload=\"close-outer\"")
+  val has_inner = contains(html, "data-k-shortcut-payload=\"close-inner\"")
+  val no_ghost = not(contains(html, "ghost-close"))
+  val has_combo = contains(html, "data-k-shortcut-key=\"Alt+k\"")
+  val input_root_ok = contains(input_root_html, "data-k-shortcut-payload=\"close-input\"")
+  val outer_pos = match html.find("close-outer")
+    Just(s) -> s.before.count
+    Nothing -> -1
+  val inner_pos = match html.find("close-inner")
+    Just(s) -> s.before.count
+    Nothing -> -1
+  val order_ok = outer_pos >= 0 && inner_pos > outer_pos
+  Test_result(
+    "keymap_host emits LIFO shortcuts, discards aborted ones, and supports void roots",
+    "outer=" ++ has_outer.show ++ ", inner=" ++ has_inner.show ++ ", no_ghost=" ++ no_ghost.show ++ ", combo=" ++ has_combo.show ++ ", void_root=" ++ input_root_ok.show ++ ", order=" ++ order_ok.show,
+    has_outer && has_inner && no_ghost && has_combo && input_root_ok && order_ok)
+
+pub fun with_form_aggregates_field_validation_test() : <div> test_result
+  val (err_msgs, summary_bad) = with_form {
+    val e1 = validate_field("service", "Service is required")
+    val e2 = validate_field("region", "")
+    val e3 = validate_field("replicas", "Must be >= 1")
+    [e1, e2, e3]
+  }
+  val (_, summary_ok) = with_form {
+    val _ = validate_field("service", "")
+    val _ = validate_field("region", "")
+    "ok"
+  }
+  val ok =
+    not(summary_bad.valid) &&
+    summary_bad.errors.length == 2 &&
+    err_msgs == ["Service is required", "", "Must be >= 1"] &&
+    summary_ok.valid &&
+    summary_ok.errors.is-empty
+  Test_result(
+    "with_form collects field validation errors and computes form validity automatically",
+    "bad_count=" ++ summary_bad.errors.length.show ++ ", ok_valid=" ++ summary_ok.valid.show,
+    ok)
+
+pub fun multi_shot_variant_matrix_test() : <div> test_result
+  val variants = collect_variants {
+    val th = choose([Theme_light, Theme_slate])
+    val dn = choose([Density_comfortable, Density_compact])
+    with_theme(th) {
+      with_density(dn) {
+        theme_name(current_theme) ++ ":" ++ density_name(current_density)
+      }
+    }
+  }
+  val expected = ["light:comfortable", "light:compact", "slate:comfortable", "slate:compact"]
+  val ok = variants == expected
+  Test_result(
+    "Multi-shot ctl choose forks a single expression across Theme x Density matrix",
+    "variants=" ++ variants.join(","),
+    ok)

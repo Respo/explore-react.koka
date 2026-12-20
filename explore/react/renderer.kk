@@ -104,6 +104,23 @@ fun set_attr_patch(path : string, name : string, value : string) : list<patch>
 fun clear_attr_patch(path : string, name : string) : list<patch>
   [Patch(path, "clear-attr", name, "", "")]
 
+fun set_text_patch(path : string, text : string) : list<patch>
+  [Patch(path, "set-text", "", text, "")]
+
+fun listener_to_attr(item : listener) : attr
+  match listener/kind(item)
+    Click_event -> Attr("data-k-click", listener/payload(item))
+    Input_event -> Attr("data-k-input", listener/payload(item))
+    Enter_event -> Attr("data-k-enter", listener/payload(item))
+
+fun first_per_name(attrs : list<attr>) : <div> list<attr>
+  match attrs
+    Nil -> Nil
+    Cons(item, rest) -> Cons(item, first_per_name(filter(rest, fn(a) attr/name(a) != attr/name(item))))
+
+fun node_all_attrs(node : vnode) : <div> list<attr>
+  first_per_name(vnode/attrs(node) ++ map(vnode/listeners(node), listener_to_attr))
+
 fun sync_children_patch(path : string, plan : string, html : string) : list<patch>
   [Patch(path, "sync-children", "", plan, html)]
 
@@ -183,19 +200,26 @@ fun diff_children(path : string, index : int, left : list<vnode>, right : list<v
 pub fun diff_node(path : string, previous : vnode, next : vnode) : <div> list<patch>
   if vnode/tag(previous) != vnode/tag(next) then replace_patch(path, next)
   else if vnode/key(previous) != vnode/key(next) then replace_patch(path, next)
-  else if not(listeners_eq(vnode/listeners(previous), vnode/listeners(next))) then replace_patch(path, next)
-  else if vnode/text(previous) != vnode/text(next) then replace_patch(path, next)
-  else if not(child_keys_eq(vnode/children(previous), vnode/children(next))) then
+  else {
+    val attr_patches = diff_attr_patches(path, node_all_attrs(previous), node_all_attrs(next))
     val prev_children = vnode/children(previous)
     val next_children = vnode/children(next)
-    if all_unique_non_empty_keys(prev_children) && all_unique_non_empty_keys(next_children) && not(has_direct_table_rows(vnode/tag(previous), prev_children, next_children)) then
-      val (tokens, new_html, child_patches) = build_child_sync(path, prev_children, next_children)
-      append_patches(
-        diff_attr_patches(path, vnode/attrs(previous), vnode/attrs(next)),
-        append_patches(sync_children_patch(path, join_plan_tokens(tokens), new_html), child_patches))
+    if vnode/text(previous) != vnode/text(next) then
+      if is-empty(prev_children) && is-empty(next_children) && vnode/tag(next) != "textarea" then
+        append_patches(attr_patches, set_text_patch(path, vnode/text(next)))
+      else
+        replace_patch(path, next)
+    else if not(child_keys_eq(prev_children, next_children)) then
+      if all_unique_non_empty_keys(prev_children) && all_unique_non_empty_keys(next_children) && not(has_direct_table_rows(vnode/tag(previous), prev_children, next_children)) then
+        val (tokens, new_html, child_patches) = build_child_sync(path, prev_children, next_children)
+        append_patches(
+          attr_patches,
+          append_patches(sync_children_patch(path, join_plan_tokens(tokens), new_html), child_patches))
+      else
+        replace_patch(path, next)
     else
-      replace_patch(path, next)
-  else append_patches(diff_attr_patches(path, vnode/attrs(previous), vnode/attrs(next)), diff_children(path, 0, vnode/children(previous), vnode/children(next)))
+      append_patches(attr_patches, diff_children(path, 0, prev_children, next_children))
+  }
 
 // Apply previously computed patches through the DOM bridge. The browser remains the only imperative surface.
 pub fun apply_patches(root_id : string, patches : list<patch>) : <div,io> ()
@@ -208,6 +232,8 @@ pub fun apply_patches(root_id : string, patches : list<patch>) : <div,io> ()
         patch_attr(root_id, patch/path(item), patch/name(item), patch/value(item))
       else if patch/kind(item) == "clear-attr" then
         clear_attr(root_id, patch/path(item), patch/name(item))
+      else if patch/kind(item) == "set-text" then
+        patch_text(root_id, patch/path(item), patch/value(item))
       else if patch/kind(item) == "sync-children" then
         sync_children(root_id, patch/path(item), patch/value(item), patch/html(item))
       else

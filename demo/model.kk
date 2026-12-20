@@ -132,6 +132,8 @@ pub struct model
   next_toast_id : int
   coro_dialog : coro_dialog_view
   coro_async : coro_async_state
+  resource_cache : list<resource_entry>
+  resource_cache_gen : int
 
 // Owner-free domain state effect: event handlers read and update the app model
 // through an algebraic effect instead of threading `owner -> owner` closures.
@@ -141,6 +143,12 @@ pub effect app_store
 
 pub fun update_model<e::E>(f : (model) -> <app_store,div|e> model) : <app_store,div|e> ()
   write_model(f(read_model()))
+
+pub fun run_model_transaction<a,e::E>(action : () -> <transaction,app_store,div|e> a) : <app_store,div|e> tx_result<a>
+  with_transaction(
+    snapshot = fn() read_model(),
+    restore = fn(prev) write_model(prev),
+    action = action)
 
 pub alias coro_effect = <app_store,browser_host,div>
 

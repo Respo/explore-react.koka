@@ -9,6 +9,7 @@ pub effect local_state_read
 
 pub effect local_state_write
   fun set_named_state<a>(entry_slot : state_slot, codec : state_codec<a>, value : a) : ()
+  fun init_named_state<a>(entry_slot : state_slot, codec : state_codec<a>, initial : a) : a
   fun update_named_state<a>(entry_slot : state_slot, codec : state_codec<a>, fallback : a, update : (a) -> a) : ()
   fun clear_local_state(path : string) : ()
 
@@ -458,6 +459,18 @@ pub fun read_store_state<s,a>(tree : list<state_entry>, scope_name : string, spe
       reduce_replay_actions(initial, actions, spec.reduce)
     }
 
+fun ref_codec<a>(base : state_codec<a>) : state_codec<a>
+  State_codec("respo/ref:" ++ base.schema, base.version, base.decode, base.encode)
+
+// Ephemeral component-scoped ref cell (analogous to React `useRef`):
+// stored under its own `<scope>/ref/<name>` path, initialized once on first
+// mount, and excluded from localStorage / HMR snapshots.
+pub fun use_ref<a>(name : string, initial : a, ?state_codec : state_codec<a>) : <hook_scope,local_state_write,div> (a, (a) -> <local_state_write,div> ())
+  val codec = ref_codec(state_codec)
+  val entry_slot = named_slot(join_slot_path(current_hook_scope_name(), "ref"), name)
+  val current = init_named_state(entry_slot, codec, initial)
+  (current, fn(value) set_named_state(entry_slot, codec, value))
+
 pub fun state_effect(
   name : string,
   deps : list<string>,
@@ -845,6 +858,25 @@ pub fun run_local_action(tree : list<state_entry>, action : () -> <local_state_r
   with fun use_named_state(entry_slot, codec, fallback) state_value(next_tree, entry_slot, fallback, codec)
   with handler
     fun set_named_state(entry_slot, codec, value) next_tree := assoc_slot_value(next_tree, entry_slot, value, codec)
+    fun init_named_state(entry_slot, codec, initial) {
+      match find_state(next_tree, state_slot/path(entry_slot))
+        Just(entry) ->
+          if entry.schema == codec.schema then
+            match state_codec_read(codec, entry)
+              Just(found) -> found
+              Nothing -> {
+                next_tree := assoc_slot_value(next_tree, entry_slot, initial, codec)
+                initial
+              }
+          else {
+            next_tree := assoc_slot_value(next_tree, entry_slot, initial, codec)
+            initial
+          }
+        Nothing -> {
+          next_tree := assoc_slot_value(next_tree, entry_slot, initial, codec)
+          initial
+        }
+    }
     fun update_named_state(entry_slot, codec, fallback, update) {
       val current = state_value(next_tree, entry_slot, fallback, codec)
       next_tree := assoc_slot_value(next_tree, entry_slot, update(current), codec)
@@ -869,6 +901,25 @@ pub fun run_local_state(tree : list<state_entry>, action : () -> <local_state_re
   with fun use_named_state(entry_slot, codec, fallback) state_value(next_tree, entry_slot, fallback, codec)
   with handler
     fun set_named_state(entry_slot, codec, value) next_tree := assoc_slot_value(next_tree, entry_slot, value, codec)
+    fun init_named_state(entry_slot, codec, initial) {
+      match find_state(next_tree, state_slot/path(entry_slot))
+        Just(entry) ->
+          if entry.schema == codec.schema then
+            match state_codec_read(codec, entry)
+              Just(found) -> found
+              Nothing -> {
+                next_tree := assoc_slot_value(next_tree, entry_slot, initial, codec)
+                initial
+              }
+          else {
+            next_tree := assoc_slot_value(next_tree, entry_slot, initial, codec)
+            initial
+          }
+        Nothing -> {
+          next_tree := assoc_slot_value(next_tree, entry_slot, initial, codec)
+          initial
+        }
+    }
     fun update_named_state(entry_slot, codec, fallback, update) {
       val current = state_value(next_tree, entry_slot, fallback, codec)
       next_tree := assoc_slot_value(next_tree, entry_slot, update(current), codec)

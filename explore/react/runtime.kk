@@ -119,14 +119,14 @@ fun encode_snapshot_entry(entry : state_entry) : string
 fun append_snapshot_line(line : string, rest : string) : string
   if rest == "" then line else line ++ "\n" ++ rest
 
-// Effect dependency signatures are render metadata. They are intentionally
-// rebuilt after HMR instead of being persisted with component state.
+// Effect dependency signatures and ephemeral `use_ref` cells are in-memory
+// runtime metadata. They are excluded from localStorage / HMR snapshots.
 fun encode_snapshot_entries(tree : list<state_entry>) : <div> string
   match tree
     Nil -> ""
     Cons(entry, rest) ->
       val encoded_rest = encode_snapshot_entries(rest)
-      if entry.schema == "respo/effect" then encoded_rest
+      if entry.schema == "respo/effect" || starts-with(entry.schema, "respo/ref:").is-just then encoded_rest
       else append_snapshot_line(encode_snapshot_entry(entry), encoded_rest)
 
 pub fun encode_state_snapshot(tree : list<state_entry>) : <div> string

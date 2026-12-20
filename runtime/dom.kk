@@ -18,6 +18,9 @@ pub extern patch_attr(root_id : string, path : string, attr_name : string, attr_
 pub extern clear_attr(root_id : string, path : string, attr_name : string) : io ()
   js "_clear_attr"
 
+pub extern patch_text(root_id : string, path : string, text : string) : io ()
+  js "_patch_text"
+
 pub extern sync_children(root_id : string, path : string, plan : string, html : string) : io ()
   js "_sync_children"
 

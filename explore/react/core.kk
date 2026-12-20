@@ -41,10 +41,19 @@ fun no_input() : listener
 fun no_enter() : listener
   Listener(Enter_event, "")
 
+fun flatten_fragments(children : list<vnode>) : list<vnode>
+  children.flatmap fn(child)
+    if vnode/tag(child) == "k-fragment" then vnode/children(child) else [child]
+
+// Flattened transparent fragment: spliced directly into parent children without
+// emitting any wrapper DOM element or `<span class="k-empty">` placeholder.
+pub fun fragment(children : list<vnode>) : vnode
+  Vnode("k-fragment", "", Nil, Nil, "", flatten_fragments(children))
+
 // Construct a keyed VDOM node that can later be diffed and patched.
 // Keep `key` stable among siblings; feature code should usually build nodes through `el(...)` and higher-level state/event helpers.
 pub fun el(tag : string, key : string, attrs : list<attr>, listeners : list<listener>, text : string, children : list<vnode>) : vnode
-  Vnode(tag, key, attrs, listeners, text, children)
+  Vnode(tag, key, attrs, listeners, text, flatten_fragments(children))
 
 // Element helpers keep their primary content positional. Common DOM attributes and
 // events are flat labelled arguments; uncommon values use the two `extra_*` escape hatches.

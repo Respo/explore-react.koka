@@ -5,6 +5,7 @@ import ui/components
 import ui/display
 import ui/form
 import ui/overlay
+import ui/theme
 import explore/react
 
 // Showcases Koka's resumable `ctl` + `resume` workflows:
@@ -152,20 +153,116 @@ pub fun coro_workflow_demo_cards(item : model) : app_view list<vnode>
         if is-empty(async_state.log) then p("Click any fetch button, then rapidly switch to another to observe deterministic `finally` cancellation.", class = "case-detail")
         else ul(map-indexed(async_state.log, fn(idx, line) li_text(line, key = "coro-log-" ++ idx.show, class = "activity-item")), class = "activity-list"),
       ]),
+    ui_card(
+      "Transactional Update (transaction + ctl rollback)",
+      subtitle = "Multi-step `app_store` mutations wrapped in `run_model_transaction`. If a later validation step calls `rollback(reason)`, all earlier writes revert atomically.",
+      extra = ui_tag("ctl rollback", tone = "green"),
+      key = "coro-tx-card",
+      class = "case-item",
+      children = [
+        div([
+          ui_button("Commit 2-Step Update", variant = "primary", click = on_click("tx-commit") {
+            val res = run_model_transaction {
+              update_model(fn(m) m(notice = "TX step 1 wrote notice"))
+              guard_tx(True, "ok")
+              update_model(fn(m) m(notice = "TX committed: both steps applied atomically."))
+            }
+            match res
+              Tx_committed(_) -> push_toast("Transaction Committed", "Both model writes committed atomically.", tone = "success")
+              Tx_rolled_back(reason) -> push_toast("Transaction Rolled Back", reason, tone = "error")
+          }),
+          ui_button("Trigger Rollback Mid-Way", variant = "danger", click = on_click("tx-rollback") {
+            val res = run_model_transaction {
+              update_model(fn(m) m(notice = "DIRTY_UNCOMMITTED_WRITE"))
+              guard_tx(False, "Quota policy rejected step 2 — step 1 reverted atomically.")
+            }
+            match res
+              Tx_committed(_) -> ()
+              Tx_rolled_back(reason) -> push_toast("Transaction Rolled Back", reason, tone = "warning")
+          }),
+        ], class = "button-row"),
+        p("Current model notice: " ++ item.notice, class = "mono"),
+      ]),
+    ui_card(
+      "Suspense Resource Cache Loop (use_resource + async_task)",
+      subtitle = "React 19 `use()`-style cache read: cache hits render synchronously, misses `ctl suspend` into a fallback and fetch via `async_task`.",
+      extra = ui_tag(item.resource_cache.length.show ++ " cached", tone = if is-empty(item.resource_cache) then "amber" else "green"),
+      key = "coro-resource-card",
+      class = "case-item",
+      children = [
+        component("coro-resource-demo", "box") {
+          val (selected_key, set_selected_key) = use_local("res-key", "edge-auth")
+          val load_target = fn(target_key : string) {
+            set_selected_key(target_key)
+            val cur_model = read_model()
+            val already_cached = any(cur_model.resource_cache, fn(e) e.kind == "metric" && e.key == target_key)
+            if not(already_cached) then {
+              val expected_gen = cur_model.resource_cache_gen
+              launch_async_task("resource-cache-" ++ target_key) {
+                val payload = await_fetch("metric", target_key, 420)
+                update_model(fn(m) {
+                  if m.resource_cache_gen == expected_gen then
+                    m(resource_cache = put_resource_entry(m.resource_cache, "metric", target_key, payload ++ " (p99=18ms)"))
+                  else m
+                })
+              }
+            } else ()
+          }
+          val rendered_metric = with_resource_cache(item.resource_cache) {
+            suspense_with(fn(req) ui_alert("Suspended: " ++ req.label, "Cache miss triggered `ctl suspend`; click a target to populate via `async_task`.", tone = "info")) {
+              val value = use_resource("metric", selected_key, "metric:" ++ selected_key)
+              ui_alert("Cache Hit: " ++ selected_key, value, tone = "success")
+            }
+          }
+          div([
+            div([
+              ui_button("Load edge-auth", variant = if selected_key == "edge-auth" then "primary" else "default", click = on_click("res-edge") { load_target("edge-auth") }),
+              ui_button("Load queue-drain", variant = if selected_key == "queue-drain" then "primary" else "default", click = on_click("res-queue") { load_target("queue-drain") }),
+              ui_button("Clear Cache (Re-Suspend)", click = on_click("res-clear") {
+                update_model(fn(m) m(resource_cache = Nil, resource_cache_gen = m.resource_cache_gen + 1))
+              }),
+            ], class = "button-row"),
+            rendered_metric,
+          ], class = "stack")
+        },
+      ]),
+    ui_card(
+      "Multi-Shot ctl Variant Matrix (collect_variants)",
+      subtitle = "Single component expression forked across (Light | Slate) × (Comfortable | Compact) via multi-shot `ctl choose` — something React Hooks cannot fork in one render.",
+      extra = ui_tag("multi-shot ctl", tone = "blue"),
+      key = "coro-matrix-card",
+      class = "case-item",
+      children = [
+        div(
+          collect_variants {
+            val th = choose([Theme_light, Theme_slate])
+            val dn = choose([Density_comfortable, Density_compact])
+            with_theme(th) {
+              with_density(dn) {
+                val label = theme_name(current_theme) ++ " · " ++ density_name(current_density)
+                div([
+                  strong(label),
+                  p("Forked from one expression via `ctl choose`.", class = "case-detail"),
+                ], key = "var-" ++ label, class = surface_classes("mini-panel stack"))
+              }
+            }
+          },
+          class = "preview-grid"),
+      ]),
   ]
 
 // Global Portal overlay that renders whichever `user_dialog` request is
 // currently suspended in the host continuation ref.
 pub fun coro_dialog_overlay(item : model) : app_view vnode
   feature_root("overlays", "coro-dialog") {
-    val (draft, set_draft) = use_local("prompt-draft", "")
-    val (prompt_init, set_prompt_init) = use_local("prompt-init", False)
-    val (snap_kind, set_snap_kind) = use_local("snap-kind", "")
-    val (snap_title, set_snap_title) = use_local("snap-title", "")
-    val (snap_msg, set_snap_msg) = use_local("snap-msg", "")
-    val (snap_confirm, set_snap_confirm) = use_local("snap-confirm", "Confirm")
-    val (snap_cancel, set_snap_cancel) = use_local("snap-cancel", "Cancel")
-    val (snap_placeholder, set_snap_placeholder) = use_local("snap-placeholder", "")
+    val (draft, set_draft) = use_ref("prompt-draft", "")
+    val (prompt_init, set_prompt_init) = use_ref("prompt-init", False)
+    val (snap_kind, set_snap_kind) = use_ref("snap-kind", "")
+    val (snap_title, set_snap_title) = use_ref("snap-title", "")
+    val (snap_msg, set_snap_msg) = use_ref("snap-msg", "")
+    val (snap_confirm, set_snap_confirm) = use_ref("snap-confirm", "Confirm")
+    val (snap_cancel, set_snap_cancel) = use_ref("snap-cancel", "Cancel")
+    val (snap_placeholder, set_snap_placeholder) = use_ref("snap-placeholder", "")
 
     val effective_draft = match item.coro_dialog
       Coro_dialog_prompt(req) -> {
@@ -233,13 +330,16 @@ pub fun coro_dialog_overlay(item : model) : app_view vnode
           ui_button(req.confirm_label, variant = "primary", click = on_click("coro-prompt-submit") { if is_open then respond_dialog_prompt(Just(effective_draft)) else () }),
         ])
 
-    ui_modal(
-      "coro-dialog-modal",
-      open = is_open,
-      title = title,
-      subtitle = subtitle,
-      on_close = fn() if is_open then dismiss_dialog_flow() else (),
-      on_exited = fn() set_snap_kind(""),
-      body = fn() body_nodes,
-      footer = footer_nodes)
+    match display_view
+      Coro_dialog_none -> empty()
+      _ ->
+        ui_modal(
+          "coro-dialog-modal",
+          open = is_open,
+          title = title,
+          subtitle = subtitle,
+          on_close = fn() if is_open then dismiss_dialog_flow() else (),
+          on_exited = fn() set_snap_kind(""),
+          body = fn() body_nodes,
+          footer = footer_nodes)
   }
