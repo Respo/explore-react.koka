@@ -113,8 +113,13 @@ fun listener_to_attr(item : listener) : attr
     Input_event -> Attr("data-k-input", listener/payload(item))
     Enter_event -> Attr("data-k-enter", listener/payload(item))
 
-fun node_all_attrs(node : vnode) : list<attr>
-  vnode/attrs(node) ++ map(vnode/listeners(node), listener_to_attr)
+fun first_per_name(attrs : list<attr>) : <div> list<attr>
+  match attrs
+    Nil -> Nil
+    Cons(item, rest) -> Cons(item, first_per_name(filter(rest, fn(a) attr/name(a) != attr/name(item))))
+
+fun node_all_attrs(node : vnode) : <div> list<attr>
+  first_per_name(vnode/attrs(node) ++ map(vnode/listeners(node), listener_to_attr))
 
 fun sync_children_patch(path : string, plan : string, html : string) : list<patch>
   [Patch(path, "sync-children", "", plan, html)]

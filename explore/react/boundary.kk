@@ -186,6 +186,19 @@ pub fun collect_shortcuts<a,e::E>(action : () -> <keymap|e> a) : e (a, list<shor
   with fun register_shortcut(entry) entries := Cons(entry, entries)
   action()
 
+// Buffers shortcut registrations and forwards them to the enclosing `keymap`
+// only if `render()` completes normally. If `render()` aborts through `ctl`
+// (`suspense` or `error_boundary`), buffered shortcuts are discarded cleanly.
+pub fun isolate_shortcuts<e::E>(render : () -> <keymap,div|e> vnode) : <keymap,div|e> vnode
+  var buffered := Nil
+  val result = {
+    with override
+      fun register_shortcut(entry) buffered := Cons(entry, buffered)
+    render()
+  }
+  foreach(reverse(buffered), fn(entry) register_shortcut(entry))
+  result
+
 pub fun keymap_host<e::E>(render : () -> <keymap,div|e> vnode) : <div|e> vnode
   val (root_node, shortcuts) = collect_shortcuts(render)
   if is-empty(shortcuts) then root_node
@@ -198,5 +211,9 @@ pub fun keymap_host<e::E>(render : () -> <keymap,div|e> vnode) : <div|e> vnode
       ], Nil, "", Nil)
     })
     val host_el = div(shortcut_nodes, key = "__keymap_host", class = "k-empty")
-    root_node(children = append(vnode/children(root_node), [host_el]))
+    val tag_name = vnode/tag(root_node)
+    if tag_name == "input" || tag_name == "textarea" then
+      div([root_node, host_el], key = "__keymap_root", class = "keymap-root")
+    else
+      root_node(children = append(vnode/children(root_node), [host_el]))
   }

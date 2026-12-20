@@ -285,21 +285,30 @@ pub fun cooperative_render_budget_test() : <div> test_result
       }
   val step0 = start_cooperative_render(fn() div(render_items(["a", "b", "c", "d"])))
   val paused_at_a = match step0
-    Render_paused(lbl, _) -> lbl == "a"
+    Render_paused(lbl, _, _) -> lbl == "a"
     _ -> False
   val step2 = run_render_budget(2, step0)
   val paused_at_c = match step2
-    Render_paused(lbl, _) -> lbl == "c"
+    Render_paused(lbl, _, _) -> lbl == "c"
     _ -> False
   val step_done = run_render_budget(4, step2)
   val done_html = match step_done
     Render_done(node) -> render_node("0", node)
     _ -> ""
   val sync_html = render_node("0", with_sync_render(fn() div(render_items(["a", "b", "c", "d"]))))
-  val ok = paused_at_a && paused_at_c && done_html != "" && done_html == sync_html
+  var finalized := 0
+  val paused_with_finally = start_cooperative_render(fn() {
+    with finally { finalized := finalized + 1 }
+    yield_slice("mid")
+    "ok"
+  })
+  val not_finalized_while_paused = finalized == 0
+  val _ = cancel_render_step(paused_with_finally)
+  val finalized_on_cancel = finalized == 1
+  val ok = paused_at_a && paused_at_c && done_html != "" && done_html == sync_html && not_finalized_while_paused && finalized_on_cancel
   Test_result(
-    "render_scheduler ctl yield_slice pauses within budget and matches sync render",
-    "a=" ++ paused_at_a.show ++ ", c=" ++ paused_at_c.show ++ ", match=" ++ (done_html == sync_html).show,
+    "render_scheduler raw ctl yield_slice pauses without finalizing and unwinds on cancel",
+    "a=" ++ paused_at_a.show ++ ", c=" ++ paused_at_c.show ++ ", match=" ++ (done_html == sync_html).show ++ ", paused_fin=" ++ not_finalized_while_paused.show ++ ", cancel_fin=" ++ finalized_on_cancel.show,
     ok)
 
 pub fun transaction_commit_and_rollback_test() : <div> test_result
@@ -420,39 +429,50 @@ pub fun resource_cache_suspense_async_loop_test() : <div> test_result
 pub fun use_ref_persists_in_memory_and_omits_snapshot_test() : <div> test_result
   val (_, tree1) = with_component_runtime(Nil, fn() {
     run_component(group = "ref-test", key = "k", render = fn() {
-      val (r, set_r) = use_ref("ephemeral", "init")
-      val (l, set_l) = use_local("persisted", "init")
-      if r == "init" then set_r("in-mem-only") else ()
+      val (r, _) = use_ref("ephemeral", "first-init")
+      val (l, set_l) = use_local("ref:ephemeral", "init")
       if l == "init" then set_l("saved-in-snap") else ()
       p(r ++ ":" ++ l)
     }).fst
   })
   val ((node2, _, _), _) = with_component_runtime(tree1, fn() {
     run_component(group = "ref-test", key = "k", render = fn() {
-      val (r, _) = use_ref("ephemeral", "init")
-      val (l, _) = use_local("persisted", "init")
+      val (r, _) = use_ref("ephemeral", "second-fallback-ignored")
+      val (l, _) = use_local("ref:ephemeral", "init")
       p(r ++ ":" ++ l)
     })
   })
-  val in_mem_ok = contains(render_node("0", node2), "in-mem-only:saved-in-snap")
+  val in_mem_ok = contains(render_node("0", node2), "first-init:saved-in-snap")
   val snapshot = encode_state_snapshot(tree1)
-  val snap_omits_ref = contains(snapshot, "saved-in-snap") && not(contains(snapshot, "in-mem-only")) && not(contains(snapshot, "respo/ref:"))
+  val snap_omits_ref = contains(snapshot, "saved-in-snap") && not(contains(snapshot, "first-init")) && not(contains(snapshot, "respo/ref:"))
   Test_result(
-    "use_ref persists across renders in memory while staying excluded from HMR snapshots",
+    "use_ref initializes once, isolates namespace from use_local, and omits HMR snapshots",
     "in_mem=" ++ in_mem_ok.show ++ ", snap_omits=" ++ snap_omits_ref.show,
     in_mem_ok && snap_omits_ref)
 
 pub fun keymap_host_collects_lifo_shortcuts_test() : <div> test_result
   val tree = keymap_host {
     on_shortcut("outer-esc", "Escape", click_listener("close-outer"))
+    val _ = error_boundary(fn(_) p("recovered")) {
+      isolate_shortcuts {
+        on_shortcut("aborted-esc", "Escape", click_listener("ghost-close"))
+        fail_render(Render_failure("E_KEY", "boom", "test"))
+      }
+    }
     on_shortcut("inner-esc", "Escape", click_listener("close-inner"))
     on_shortcut("quick-find", "Alt+k", click_listener("open-search"))
     div([p("Body")])
   }
   val html = render_node("0", tree)
+  val input_root_html = render_node("0", keymap_host {
+    on_shortcut("inp-esc", "Escape", click_listener("close-input"))
+    input_text("val")
+  })
   val has_outer = contains(html, "data-k-shortcut-payload=\"close-outer\"")
   val has_inner = contains(html, "data-k-shortcut-payload=\"close-inner\"")
+  val no_ghost = not(contains(html, "ghost-close"))
   val has_combo = contains(html, "data-k-shortcut-key=\"Alt+k\"")
+  val input_root_ok = contains(input_root_html, "data-k-shortcut-payload=\"close-input\"")
   val outer_pos = match html.find("close-outer")
     Just(s) -> s.before.count
     Nothing -> -1
@@ -461,9 +481,9 @@ pub fun keymap_host_collects_lifo_shortcuts_test() : <div> test_result
     Nothing -> -1
   val order_ok = outer_pos >= 0 && inner_pos > outer_pos
   Test_result(
-    "keymap_host emits declarative shortcuts in LIFO stacking order",
-    "outer=" ++ has_outer.show ++ ", inner=" ++ has_inner.show ++ ", combo=" ++ has_combo.show ++ ", order=" ++ order_ok.show,
-    has_outer && has_inner && has_combo && order_ok)
+    "keymap_host emits LIFO shortcuts, discards aborted ones, and supports void roots",
+    "outer=" ++ has_outer.show ++ ", inner=" ++ has_inner.show ++ ", no_ghost=" ++ no_ghost.show ++ ", combo=" ++ has_combo.show ++ ", void_root=" ++ input_root_ok.show ++ ", order=" ++ order_ok.show,
+    has_outer && has_inner && no_ghost && has_combo && input_root_ok && order_ok)
 
 pub fun with_form_aggregates_field_validation_test() : <div> test_result
   val (err_msgs, summary_bad) = with_form {

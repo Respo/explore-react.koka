@@ -194,13 +194,19 @@ pub fun coro_workflow_demo_cards(item : model) : app_view list<vnode>
           val (selected_key, set_selected_key) = use_local("res-key", "edge-auth")
           val load_target = fn(target_key : string) {
             set_selected_key(target_key)
-            val already_cached = any(read_model().resource_cache, fn(e) e.kind == "metric" && e.key == target_key)
-            if not(already_cached) then
+            val cur_model = read_model()
+            val already_cached = any(cur_model.resource_cache, fn(e) e.kind == "metric" && e.key == target_key)
+            if not(already_cached) then {
+              val expected_gen = cur_model.resource_cache_gen
               launch_async_task("resource-cache-" ++ target_key) {
                 val payload = await_fetch("metric", target_key, 420)
-                update_model(fn(m) m(resource_cache = put_resource_entry(m.resource_cache, "metric", target_key, payload ++ " (p99=18ms)")))
+                update_model(fn(m) {
+                  if m.resource_cache_gen == expected_gen then
+                    m(resource_cache = put_resource_entry(m.resource_cache, "metric", target_key, payload ++ " (p99=18ms)"))
+                  else m
+                })
               }
-            else ()
+            } else ()
           }
           val rendered_metric = with_resource_cache(item.resource_cache) {
             suspense_with(fn(req) ui_alert("Suspended: " ++ req.label, "Cache miss triggered `ctl suspend`; click a target to populate via `async_task`.", tone = "info")) {
@@ -213,7 +219,7 @@ pub fun coro_workflow_demo_cards(item : model) : app_view list<vnode>
               ui_button("Load edge-auth", variant = if selected_key == "edge-auth" then "primary" else "default", click = on_click("res-edge") { load_target("edge-auth") }),
               ui_button("Load queue-drain", variant = if selected_key == "queue-drain" then "primary" else "default", click = on_click("res-queue") { load_target("queue-drain") }),
               ui_button("Clear Cache (Re-Suspend)", click = on_click("res-clear") {
-                update_model(fn(m) m(resource_cache = Nil))
+                update_model(fn(m) m(resource_cache = Nil, resource_cache_gen = m.resource_cache_gen + 1))
               }),
             ], class = "button-row"),
             rendered_metric,
@@ -324,13 +330,16 @@ pub fun coro_dialog_overlay(item : model) : app_view vnode
           ui_button(req.confirm_label, variant = "primary", click = on_click("coro-prompt-submit") { if is_open then respond_dialog_prompt(Just(effective_draft)) else () }),
         ])
 
-    ui_modal(
-      "coro-dialog-modal",
-      open = is_open,
-      title = title,
-      subtitle = subtitle,
-      on_close = fn() if is_open then dismiss_dialog_flow() else (),
-      on_exited = fn() set_snap_kind(""),
-      body = fn() body_nodes,
-      footer = footer_nodes)
+    match display_view
+      Coro_dialog_none -> empty()
+      _ ->
+        ui_modal(
+          "coro-dialog-modal",
+          open = is_open,
+          title = title,
+          subtitle = subtitle,
+          on_close = fn() if is_open then dismiss_dialog_flow() else (),
+          on_exited = fn() set_snap_kind(""),
+          body = fn() body_nodes,
+          footer = footer_nodes)
   }

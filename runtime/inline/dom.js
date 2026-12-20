@@ -167,6 +167,17 @@ function _attach_events(rootId) {
     }
 
     if (event.key !== "Escape") {
+      if (event.defaultPrevented) {
+        return;
+      }
+      const editable =
+        event.target instanceof HTMLInputElement ||
+        event.target instanceof HTMLTextAreaElement ||
+        (event.target instanceof HTMLElement && event.target.isContentEditable);
+      const hasModifier = event.altKey || event.ctrlKey || event.metaKey;
+      if (editable && !hasModifier) {
+        return;
+      }
       const combo = `${event.altKey ? "Alt+" : ""}${event.ctrlKey ? "Ctrl+" : ""}${event.metaKey ? "Meta+" : ""}${event.key}`;
       const shortcuts = Array.from(root.querySelectorAll("[data-k-shortcut-key]"));
       for (let i = shortcuts.length - 1; i >= 0; i--) {

@@ -56,4 +56,5 @@ pub fun initial_model() : model
     1,
     Coro_dialog_none,
     Coro_async_state("idle", "", "", "", Nil),
-    Nil)
+    Nil,
+    0)

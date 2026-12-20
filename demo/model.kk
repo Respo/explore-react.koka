@@ -133,6 +133,7 @@ pub struct model
   coro_dialog : coro_dialog_view
   coro_async : coro_async_state
   resource_cache : list<resource_entry>
+  resource_cache_gen : int
 
 // Owner-free domain state effect: event handlers read and update the app model
 // through an algebraic effect instead of threading `owner -> owner` closures.

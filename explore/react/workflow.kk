@@ -195,18 +195,35 @@ pub effect render_scheduler
 
 pub type render_step<a,e::E>
   Render_done(value : a)
-  Render_paused(label : string, resume_with : () -> e render_step<a,e>)
+  Render_cancelled
+  Render_paused(
+    label : string,
+    resume_with : () -> e render_step<a,e>,
+    cancel_with : () -> e render_step<a,e>
+  )
 
+// Uses `raw ctl` so pausing retains the continuation without prematurely
+// triggering inner `with finally` blocks. Call `cancel_render_step` to unwind
+// and finalize an abandoned render cleanly.
 pub fun start_cooperative_render<a,e::E>(action : () -> <render_scheduler|e> a) : e render_step<a,e>
   with handler
     return(x) Render_done(x)
-    ctl yield_slice(label) Render_paused(label, fn() resume(()))
+    raw ctl yield_slice(label)
+      Render_paused(
+        label,
+        fn() rcontext.resume(()),
+        fn() rcontext.finalize(Render_cancelled))
   action()
 
 pub fun resume_render_step<a,e::E>(step : render_step<a,e>) : e render_step<a,e>
   match step
-    Render_paused(_, k) -> k()
-    done -> done
+    Render_paused(_, k, _) -> k()
+    other -> other
+
+pub fun cancel_render_step<a,e::E>(step : render_step<a,e>) : e render_step<a,e>
+  match step
+    Render_paused(_, _, cancel_k) -> cancel_k()
+    other -> other
 
 // Advance a cooperative render by at most `budget` yielded slices, returning
 // either the completed value or the next paused continuation.
