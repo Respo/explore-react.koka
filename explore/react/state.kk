@@ -458,6 +458,17 @@ pub fun read_store_state<s,a>(tree : list<state_entry>, scope_name : string, spe
       reduce_replay_actions(initial, actions, spec.reduce)
     }
 
+fun ref_codec<a>(base : state_codec<a>) : state_codec<a>
+  State_codec("respo/ref:" ++ base.schema, base.version, base.decode, base.encode)
+
+// Ephemeral component-scoped ref cell (analogous to React `useRef`):
+// persists in-memory across re-renders while the component stays mounted,
+// but is excluded from localStorage / HMR snapshots.
+pub fun use_ref<a>(name : string, initial : a, ?state_codec : state_codec<a>) : <hook_scope,local_state_read,div> (a, (a) -> <local_state_write,div> ())
+  val codec = ref_codec(state_codec)
+  val entry_slot = local_named_state_slot("ref:" ++ name)
+  (use_named_state(entry_slot, codec, initial), fn(value) set_named_state(entry_slot, codec, value))
+
 pub fun state_effect(
   name : string,
   deps : list<string>,

@@ -166,3 +166,37 @@ pub fun portal_host<e::E>(render : () -> <portal,div|e> vnode) : <div|e> vnode
     div(map(toasts, wrap_portal_entry), key = "__portal_toasts", class = "portal-layer-toasts"),
   ], key = "__portal_root", class = "portal-root")
   root_node(children = append(vnode/children(root_node), [portal_root]))
+
+// ---------- Declarative Keymap Stack (`keymap` effect) ----------
+// Components declare keyboard shortcuts (e.g. "Escape", "Alt+k") during render.
+// Later entries take precedence (LIFO), so nested overlays override outer ones
+// without hardcoding DOM selectors in the JS host.
+
+pub struct shortcut_entry(id : string, key_name : string, payload : string)
+
+pub effect keymap
+  fun register_shortcut(entry : shortcut_entry) : ()
+
+pub fun on_shortcut(id : string, key_name : string, action_listener : listener) : <keymap> ()
+  register_shortcut(Shortcut_entry(id, key_name, listener/payload(action_listener)))
+
+pub fun collect_shortcuts<a,e::E>(action : () -> <keymap|e> a) : e (a, list<shortcut_entry>)
+  var entries := Nil
+  with return(result) (result, reverse(entries))
+  with fun register_shortcut(entry) entries := Cons(entry, entries)
+  action()
+
+pub fun keymap_host<e::E>(render : () -> <keymap,div|e> vnode) : <div|e> vnode
+  val (root_node, shortcuts) = collect_shortcuts(render)
+  if is-empty(shortcuts) then root_node
+  else {
+    val shortcut_nodes = map(shortcuts, fn(s) {
+      el("span", "shortcut-" ++ s.id, [
+        class_attr("k-empty"),
+        text_attr("data-k-shortcut-key", s.key_name),
+        text_attr("data-k-shortcut-payload", s.payload),
+      ], Nil, "", Nil)
+    })
+    val host_el = div(shortcut_nodes, key = "__keymap_host", class = "k-empty")
+    root_node(children = append(vnode/children(root_node), [host_el]))
+  }

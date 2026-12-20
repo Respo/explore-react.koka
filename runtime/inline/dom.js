@@ -167,12 +167,35 @@ function _attach_events(rootId) {
     }
 
     if (event.key !== "Escape") {
+      const combo = `${event.altKey ? "Alt+" : ""}${event.ctrlKey ? "Ctrl+" : ""}${event.metaKey ? "Meta+" : ""}${event.key}`;
+      const shortcuts = Array.from(root.querySelectorAll("[data-k-shortcut-key]"));
+      for (let i = shortcuts.length - 1; i >= 0; i--) {
+        const el = shortcuts[i];
+        if (!(el instanceof HTMLElement)) continue;
+        const expected = el.dataset.kShortcutKey;
+        if (expected === combo || expected === event.key) {
+          const payload = el.dataset.kShortcutPayload;
+          if (typeof payload === "string" && payload !== "") {
+            event.preventDefault();
+            globalThis.__kokaDispatchClick?.(payload);
+            return;
+          }
+        }
+      }
       return;
     }
 
     const dialogShell = _active_dialog_shell(root);
 
     if (!(dialogShell instanceof HTMLElement)) {
+      const escShortcuts = Array.from(root.querySelectorAll('[data-k-shortcut-key="Escape"]'));
+      if (escShortcuts.length > 0) {
+        const topEsc = escShortcuts[escShortcuts.length - 1];
+        if (topEsc instanceof HTMLElement && topEsc.dataset.kShortcutPayload) {
+          event.preventDefault();
+          globalThis.__kokaDispatchClick?.(topEsc.dataset.kShortcutPayload);
+        }
+      }
       return;
     }
 

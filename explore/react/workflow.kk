@@ -332,3 +332,47 @@ pub fun memo_reuse<a,e::E>(
       if deps_unchanged(rec.deps, current_version) then (rec, True)
       else (track_and_capture(compute), False)
     Nothing -> (track_and_capture(compute), False)
+
+// ============================================================================
+// 7. Scoped Form Validation (`form_scope` + `with_form`)
+// ============================================================================
+
+pub struct field_error(field : string, message : string)
+
+pub struct form_summary(valid : bool, errors : list<field_error>)
+
+pub effect form_scope
+  fun report_field_error(field : string, message : string) : ()
+
+// Validate a field value inside `with_form`. Returns the error message ("" when
+// valid) and automatically registers non-empty errors into the enclosing form.
+pub fun validate_field<e::E>(field : string, message : string) : <form_scope|e> string
+  if message != "" then report_field_error(field, message) else ()
+  message
+
+pub fun with_form<a,e::E>(render : () -> <form_scope|e> a) : e (a, form_summary)
+  var errs := Nil
+  with return(result) {
+    val ordered = reverse(errs)
+    (result, Form_summary(ordered.is-empty, ordered))
+  }
+  with fun report_field_error(field, message) {
+    if message != "" then errs := Cons(Field_error(field, message), errs) else ()
+  }
+  render()
+
+// ============================================================================
+// 8. Multi-Shot `ctl` Variant Matrix (`variant_choice` + `collect_variants`)
+// ============================================================================
+// Unlike React Hooks (which cannot fork a single render pass), Koka's
+// multi-shot `ctl` invokes `resume` once per option and collects the full
+// Cartesian product of rendered variants from a single component expression.
+
+pub effect variant_choice
+  ctl choose<a>(options : list<a>) : a
+
+pub fun collect_variants<a,e::E>(render : () -> <variant_choice|e> a) : e list<a>
+  with handler
+    return(x) [x]
+    ctl choose(options) options.flatmap(fn(opt) resume(opt))
+  render()

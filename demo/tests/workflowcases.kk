@@ -14,6 +14,7 @@ import explore/react/state
 import explore/react/workflow
 import ui/form
 import ui/overlay
+import ui/theme
 
 fun run_coro_action<a>(owner : model, action : () -> <app_store,browser_host,div> a) : <div> (a, model, list<string>)
   var current := owner
@@ -415,3 +416,91 @@ pub fun resource_cache_suspense_async_loop_test() : <div> test_result
     "resource_cache closes the Suspense -> async_task -> re-render loop",
     "pass1=" ++ pass1_ok.show ++ ", fetched=" ++ fetched.length.show ++ ", pass3=" ++ pass3_ok.show,
     pass1_ok && fetched.length == 1 && pass3_ok)
+
+pub fun use_ref_persists_in_memory_and_omits_snapshot_test() : <div> test_result
+  val (_, tree1) = with_component_runtime(Nil, fn() {
+    run_component(group = "ref-test", key = "k", render = fn() {
+      val (r, set_r) = use_ref("ephemeral", "init")
+      val (l, set_l) = use_local("persisted", "init")
+      if r == "init" then set_r("in-mem-only") else ()
+      if l == "init" then set_l("saved-in-snap") else ()
+      p(r ++ ":" ++ l)
+    }).fst
+  })
+  val ((node2, _, _), _) = with_component_runtime(tree1, fn() {
+    run_component(group = "ref-test", key = "k", render = fn() {
+      val (r, _) = use_ref("ephemeral", "init")
+      val (l, _) = use_local("persisted", "init")
+      p(r ++ ":" ++ l)
+    })
+  })
+  val in_mem_ok = contains(render_node("0", node2), "in-mem-only:saved-in-snap")
+  val snapshot = encode_state_snapshot(tree1)
+  val snap_omits_ref = contains(snapshot, "saved-in-snap") && not(contains(snapshot, "in-mem-only")) && not(contains(snapshot, "respo/ref:"))
+  Test_result(
+    "use_ref persists across renders in memory while staying excluded from HMR snapshots",
+    "in_mem=" ++ in_mem_ok.show ++ ", snap_omits=" ++ snap_omits_ref.show,
+    in_mem_ok && snap_omits_ref)
+
+pub fun keymap_host_collects_lifo_shortcuts_test() : <div> test_result
+  val tree = keymap_host {
+    on_shortcut("outer-esc", "Escape", click_listener("close-outer"))
+    on_shortcut("inner-esc", "Escape", click_listener("close-inner"))
+    on_shortcut("quick-find", "Alt+k", click_listener("open-search"))
+    div([p("Body")])
+  }
+  val html = render_node("0", tree)
+  val has_outer = contains(html, "data-k-shortcut-payload=\"close-outer\"")
+  val has_inner = contains(html, "data-k-shortcut-payload=\"close-inner\"")
+  val has_combo = contains(html, "data-k-shortcut-key=\"Alt+k\"")
+  val outer_pos = match html.find("close-outer")
+    Just(s) -> s.before.count
+    Nothing -> -1
+  val inner_pos = match html.find("close-inner")
+    Just(s) -> s.before.count
+    Nothing -> -1
+  val order_ok = outer_pos >= 0 && inner_pos > outer_pos
+  Test_result(
+    "keymap_host emits declarative shortcuts in LIFO stacking order",
+    "outer=" ++ has_outer.show ++ ", inner=" ++ has_inner.show ++ ", combo=" ++ has_combo.show ++ ", order=" ++ order_ok.show,
+    has_outer && has_inner && has_combo && order_ok)
+
+pub fun with_form_aggregates_field_validation_test() : <div> test_result
+  val (err_msgs, summary_bad) = with_form {
+    val e1 = validate_field("service", "Service is required")
+    val e2 = validate_field("region", "")
+    val e3 = validate_field("replicas", "Must be >= 1")
+    [e1, e2, e3]
+  }
+  val (_, summary_ok) = with_form {
+    val _ = validate_field("service", "")
+    val _ = validate_field("region", "")
+    "ok"
+  }
+  val ok =
+    not(summary_bad.valid) &&
+    summary_bad.errors.length == 2 &&
+    err_msgs == ["Service is required", "", "Must be >= 1"] &&
+    summary_ok.valid &&
+    summary_ok.errors.is-empty
+  Test_result(
+    "with_form collects field validation errors and computes form validity automatically",
+    "bad_count=" ++ summary_bad.errors.length.show ++ ", ok_valid=" ++ summary_ok.valid.show,
+    ok)
+
+pub fun multi_shot_variant_matrix_test() : <div> test_result
+  val variants = collect_variants {
+    val th = choose([Theme_light, Theme_slate])
+    val dn = choose([Density_comfortable, Density_compact])
+    with_theme(th) {
+      with_density(dn) {
+        theme_name(current_theme) ++ ":" ++ density_name(current_density)
+      }
+    }
+  }
+  val expected = ["light:comfortable", "light:compact", "slate:comfortable", "slate:compact"]
+  val ok = variants == expected
+  Test_result(
+    "Multi-shot ctl choose forks a single expression across Theme x Density matrix",
+    "variants=" ++ variants.join(","),
+    ok)
