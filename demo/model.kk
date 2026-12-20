@@ -142,6 +142,12 @@ pub effect app_store
 pub fun update_model<e::E>(f : (model) -> <app_store,div|e> model) : <app_store,div|e> ()
   write_model(f(read_model()))
 
+pub fun run_model_transaction<a,e::E>(action : () -> <transaction,app_store,div|e> a) : <app_store,div|e> tx_result<a>
+  with_transaction(
+    snapshot = fn() read_model(),
+    restore = fn(prev) write_model(prev),
+    action = action)
+
 pub alias coro_effect = <app_store,browser_host,div>
 
 // Host-managed resumable `ctl` workflow launchers. Ordinary components invoke

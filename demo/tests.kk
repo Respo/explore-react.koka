@@ -115,6 +115,12 @@ pub fun demo_test_results() : <div> list<test_result>
     coro_prompt_initial_draft_and_exit_retention_test(),
     unmounted_presence_exit_completes_phase_test(),
     form_field_validation_aria_test(),
+    cooperative_render_budget_test(),
+    transaction_commit_and_rollback_test(),
+    fragment_flattens_nested_children_test(),
+    set_text_and_listener_attr_diff_test(),
+    read_tracker_auto_memo_test(),
+    resource_cache_suspense_async_loop_test(),
   ]
 
 pub fun dom_fx_test_result() : io test_result

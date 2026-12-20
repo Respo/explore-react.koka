@@ -1,5 +1,7 @@
 module explore/react/workflow
 
+import explore/react/boundary
+
 // Resumable one-shot `ctl` workflows for interactive UI coroutines and
 // structured async pipelines with deterministic `with finally` cancellation.
 //
@@ -183,3 +185,150 @@ pub fun with_mock_async<a,e::E>(
     ctl await_signal(req) resume(Signal_ok(fetcher(req)))
     ctl cancel_task(_reason) Nothing
   action()
+
+// ============================================================================
+// 3. Cooperative Time-Sliced Rendering (`render_scheduler`)
+// ============================================================================
+
+pub effect render_scheduler
+  ctl yield_slice(label : string) : ()
+
+pub type render_step<a,e::E>
+  Render_done(value : a)
+  Render_paused(label : string, resume_with : () -> e render_step<a,e>)
+
+pub fun start_cooperative_render<a,e::E>(action : () -> <render_scheduler|e> a) : e render_step<a,e>
+  with handler
+    return(x) Render_done(x)
+    ctl yield_slice(label) Render_paused(label, fn() resume(()))
+  action()
+
+pub fun resume_render_step<a,e::E>(step : render_step<a,e>) : e render_step<a,e>
+  match step
+    Render_paused(_, k) -> k()
+    done -> done
+
+// Advance a cooperative render by at most `budget` yielded slices, returning
+// either the completed value or the next paused continuation.
+pub fun run_render_budget<a,e::E>(budget : int, step : render_step<a,e>) : e render_step<a,e>
+  if budget <= 0 then step
+  else list(1, budget).foldl(step, fn(acc, _) resume_render_step(acc))
+
+pub fun with_sync_render<a,e::E>(action : () -> <render_scheduler|e> a) : e a
+  with ctl yield_slice(_label) resume(())
+  action()
+
+// ============================================================================
+// 4. Transactional State Updates (`transaction` + `ctl rollback`)
+// ============================================================================
+
+pub effect transaction
+  ctl rollback(reason : string) : a
+
+pub type tx_result<a>
+  Tx_committed(value : a)
+  Tx_rolled_back(reason : string)
+
+pub fun guard_tx<e::E>(condition : bool, reason : string) : <transaction|e> ()
+  if condition then () else rollback(reason)
+
+// Snapshot state before running `action`. Any `rollback(reason)` aborts the
+// remaining steps and restores the exact pre-transaction snapshot atomically.
+pub fun with_transaction<s,a,e::E>(
+  snapshot : () -> e s,
+  restore : (s) -> e (),
+  action : () -> <transaction|e> a
+) : e tx_result<a>
+  val before = snapshot()
+  with handler
+    return(x) Tx_committed(x)
+    ctl rollback(reason) {
+      restore(before)
+      Tx_rolled_back(reason)
+    }
+  action()
+
+// ============================================================================
+// 5. Suspense + Async Resource Cache Loop (`resource_cache`)
+// ============================================================================
+
+pub struct resource_entry
+  kind : string
+  key : string
+  payload : string
+
+pub effect resource_cache
+  fun lookup_resource(kind : string, key : string) : maybe<string>
+
+fun find_resource_entry(entries : list<resource_entry>, target_kind : string, target_key : string) : maybe<string>
+  match entries
+    Nil -> Nothing
+    Cons(entry, rest) ->
+      if resource_entry/kind(entry) == target_kind && resource_entry/key(entry) == target_key then
+        Just(resource_entry/payload(entry))
+      else
+        find_resource_entry(rest, target_kind, target_key)
+
+pub fun put_resource_entry(entries : list<resource_entry>, target_kind : string, target_key : string, payload : string) : list<resource_entry>
+  val filtered = entries.filter(fn(entry) not(resource_entry/kind(entry) == target_kind && resource_entry/key(entry) == target_key))
+  Cons(Resource_entry(target_kind, target_key, payload), filtered)
+
+pub fun with_resource_cache<a,e::E>(entries : list<resource_entry>, action : () -> <resource_cache|e> a) : e a
+  with fun lookup_resource(kind, key) find_resource_entry(entries, kind, key)
+  action()
+
+// React 19 `use()`-style declarative resource read: returns the cached payload
+// synchronously when present, or suspends via `ctl suspend` when missing.
+pub fun use_resource<e::E>(kind : string, key : string, label : string = "") : <resource_cache,suspense|e> string
+  match lookup_resource(kind, key)
+    Just(payload) -> payload
+    Nothing -> suspend(Suspend_request(kind, key, if label == "" then kind ++ ":" ++ key else label))
+
+// Bridges `collect_suspensions` (render phase) with `async_task` (async phase):
+// fetches every missing `suspend_request` in order and returns cache entries
+// ready to feed back into `with_resource_cache`.
+pub fun fetch_suspended_resources<e::E>(
+  requests : list<suspend_request>,
+  delay_ms : int = 200
+) : <async_task,div|e> list<resource_entry>
+  match requests
+    Nil -> Nil
+    Cons(req, rest) -> {
+      val payload = await_fetch(req.resource_kind, req.resource_key, delay_ms)
+      Cons(Resource_entry(req.resource_kind, req.resource_key, payload), fetch_suspended_resources(rest, delay_ms))
+    }
+
+// ============================================================================
+// 6. Read-Tracking Auto-Memoization (`read_tracker`)
+// ============================================================================
+
+pub effect read_tracker
+  fun track_read(key : string, version : int) : ()
+
+pub struct memo_record<a>
+  deps : list<(string, int)>
+  value : a
+
+pub fun track_and_capture<a,e::E>(action : () -> <read_tracker|e> a) : e memo_record<a>
+  var recorded := Nil
+  with return(x) Memo_record(reverse(recorded), x)
+  with fun track_read(key, version) recorded := Cons((key, version), recorded)
+  action()
+
+fun deps_unchanged<e::E>(deps : list<(string, int)>, current_version : (string) -> e int) : e bool
+  deps.all fn(item)
+    val (key, ver) = item
+    current_version(key) == ver
+
+// Automatic dependency-free memoization: checks every `(key, version)` read
+// during the previous execution and reuses `cached.value` when all match.
+pub fun memo_reuse<a,e::E>(
+  cached : maybe<memo_record<a>>,
+  current_version : (string) -> e int,
+  compute : () -> <read_tracker|e> a
+) : e (memo_record<a>, bool)
+  match cached
+    Just(rec) ->
+      if deps_unchanged(rec.deps, current_version) then (rec, True)
+      else (track_and_capture(compute), False)
+    Nothing -> (track_and_capture(compute), False)

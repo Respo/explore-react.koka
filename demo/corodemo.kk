@@ -152,6 +152,36 @@ pub fun coro_workflow_demo_cards(item : model) : app_view list<vnode>
         if is-empty(async_state.log) then p("Click any fetch button, then rapidly switch to another to observe deterministic `finally` cancellation.", class = "case-detail")
         else ul(map-indexed(async_state.log, fn(idx, line) li_text(line, key = "coro-log-" ++ idx.show, class = "activity-item")), class = "activity-list"),
       ]),
+    ui_card(
+      "Transactional Update (transaction + ctl rollback)",
+      subtitle = "Multi-step `app_store` mutations wrapped in `run_model_transaction`. If a later validation step calls `rollback(reason)`, all earlier writes revert atomically.",
+      extra = ui_tag("ctl rollback", tone = "green"),
+      key = "coro-tx-card",
+      class = "case-item",
+      children = [
+        div([
+          ui_button("Commit 2-Step Update", variant = "primary", click = on_click("tx-commit") {
+            val res = run_model_transaction {
+              update_model(fn(m) m(notice = "TX step 1 wrote notice"))
+              guard_tx(True, "ok")
+              update_model(fn(m) m(notice = "TX committed: both steps applied atomically."))
+            }
+            match res
+              Tx_committed(_) -> push_toast("Transaction Committed", "Both model writes committed atomically.", tone = "success")
+              Tx_rolled_back(reason) -> push_toast("Transaction Rolled Back", reason, tone = "error")
+          }),
+          ui_button("Trigger Rollback Mid-Way", variant = "danger", click = on_click("tx-rollback") {
+            val res = run_model_transaction {
+              update_model(fn(m) m(notice = "DIRTY_UNCOMMITTED_WRITE"))
+              guard_tx(False, "Quota policy rejected step 2 — step 1 reverted atomically.")
+            }
+            match res
+              Tx_committed(_) -> ()
+              Tx_rolled_back(reason) -> push_toast("Transaction Rolled Back", reason, tone = "warning")
+          }),
+        ], class = "button-row"),
+        p("Current model notice: " ++ item.notice, class = "mono"),
+      ]),
   ]
 
 // Global Portal overlay that renders whichever `user_dialog` request is
